@@ -1,5 +1,10 @@
 # Changelog
 
+## 未リリース — vrc-pilot の presence ターン
+
+- `POST /presence/turn` と `GET /presence/health`（`src/furry_agent/presence.py`、`docs/presence-design.md`）。vrc-pilot が世界状態の要約を送り、ActionCommand を最大 2 つ受け取る。ツールは無く、144 文字超は切らずに 422、方針違反の移動は 422、4 秒で 504。`/coder/turn` と同じ http.app に登録した。画像グラフ・チャットグラフ・`langgraph.json` のグラフ ID は変えていない。
+- `config/host_models.json` に `presence-qwen3.5-4b`（ゲーミングノートの llama.cpp）と `presence-gemma4-e4b`（Mac の mlx-vlm、チャットのみの予備）。
+
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
 - チャットタブの音声ファイルと画像の添付、Gemma 4 E4B（2026-12-25）:

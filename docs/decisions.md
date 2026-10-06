@@ -8,6 +8,7 @@
 
 ## 実装時に決めたもの
 
+- vrc-pilot の presence ターン（未リリース、`docs/presence-design.md`）: job_lock を取らない（4 秒の予算で画像生成を待てない）。モデルは `PRESENCE_MODEL` の推論 id（既定は `presence-qwen3.5-4b`、別ホストの llama.cpp を ssh のポート転送で届ける）。行動の契約は vrc-pilot の `action_command.schema.json` と同じ規則を `presence.action_errors` に書き、スキーマのライブラリは足していない。
 - 音声の入力とチャットの画像（2026-12-25、利用者の指定。`feat/audio-input`、`docs/audio-input-design.md`）: 聞き分けは CED-base、文字起こしは Qwen3-ASR。載せるモデルは常に 1 つにするので、音声のたびに推論モデルを読み込み直す時間は受け入れる。
   - cirka では、文字起こしを指示とは別の発言（資料）として会話に入れ、指示の無い `/audio` ではモデルを呼ばない。既定の auto モードは確認なしでコマンドを実行するので、録音の中の言葉を指示にしないため。
   - 音声だけで 500 字を超えるときは、指示ではなく資料として扱う。会議の録音の中の「検索して」が実行されるのを防ぐ。
