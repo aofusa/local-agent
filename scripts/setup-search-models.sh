@@ -2,7 +2,7 @@
 # The chat tab's search models (config/search_models.json) for macOS: GGUFs in tools/models (BONSAI_MODELS_DIR),
 # linked from the Hugging Face cache and checked against their SHA-256. They run on the PrismML llama-server only.
 #   scripts/setup-search-models.sh                                   all models
-#   scripts/setup-search-models.sh --models qwen3-1.7b-heretic,bonsai-2-27b-abliterated   a small Mac
+#   scripts/setup-search-models.sh --models qwen3-1.7b-heretic,bonsai-2.5-27b-abliterated   a small Mac
 . "$(dirname "$0")/lib/common.sh"
 init_env
 models=""

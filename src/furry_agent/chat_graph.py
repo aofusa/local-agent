@@ -6,7 +6,7 @@
                 CODE, rewrites a search query and says whether the request is deep (auto mode)
     chat        the Qwen3.8 27B (llama.cpp router) answers directly (think mode: thinking tokens on)
     plan        fast: 1 intent. think: the goal, 2-5 sub-questions and 1-3 intents. The 27B is unloaded when the
-                readers do not fit next to it, and the Ternary-Bonsai-2-27B abliterated (PTQ1_0, PrismML
+                readers do not fit next to it, and the Ternary-Bonsai-2.5-27B abliterated (PTQ1_0, PrismML
                 llama-server) becomes the leader for critique and synthesis ("proxy" mode)
     search      one per intent (Send): plain Python, DuckDuckGo through Tor, no model
     filter      Bonsai-4B keeps the relevant results; already read URLs are dropped; readers are chosen
@@ -410,7 +410,7 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
     lines = "\n".join(f"- {i['tool']}: `{i['q']}`（{i.get('why') or '―'}）" for i in intents)
     leader_note = (f"{leader_label(settings)} が統合します（このホストのメモリは使いません）" if remote and mode == "resident"
                    else "27B は載せたまま統合します" if mode == "resident" else
-                   "27B は unload し、批評と統合は Ternary-Bonsai-2-27B abliterated が代理で行います")
+                   "27B は unload し、批評と統合は Ternary-Bonsai-2.5-27B abliterated が代理で行います")
     if think:
         subs = "\n".join(f"- {s['id']}: {s['question']}" for s in search["subquestions"])
         text = (f"目的: {search['goal']}\n\n下位問い:\n{subs}\n\n第 1 ラウンドを検索しています（計画: {planner}）。\n"

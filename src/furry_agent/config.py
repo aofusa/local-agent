@@ -247,7 +247,7 @@ class ChatSettings:
             code_dir=_path("SANDBOX_CODE_DIR", REPO_ROOT / "artifacts" / "code"),
             sandbox_wait_s=_optional_float("SANDBOX_WAIT_S"),
             # llm = the Qwen3.8 27B plans first and is unloaded when the readers do not fit next to it;
-            # local = the Ternary-Bonsai-2-27B proxy plans too (the LLM router is not loaded for a search at all).
+            # local = the Ternary-Bonsai-2.5-27B proxy plans too (the LLM router is not loaded for a search at all).
             search_planner=planner,
             search_filter=os.environ.get("SEARCH_FILTER", "1").strip() != "0",
             search_critique=os.environ.get("SEARCH_CRITIQUE", "1").strip() != "0",

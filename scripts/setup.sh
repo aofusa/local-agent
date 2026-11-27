@@ -1,7 +1,7 @@
 #!/bin/bash
 # Set up local-agent on macOS (Apple silicon) in one go (idempotent). The Windows entry point is scripts/setup.ps1.
 #   scripts/setup.sh
-#   scripts/setup.sh --image-ids yiffinhell-vantablack --search-models qwen3-1.7b-heretic,bonsai-4b,ternary-8b,bonsai-2-27b-abliterated
+#   scripts/setup.sh --image-ids yiffinhell-vantablack --search-models qwen3-1.7b-heretic,bonsai-4b,ternary-8b,bonsai-2.5-27b-abliterated
 #   scripts/setup.sh --mlx-models qwen3.8-27b-abliterated     prefer MLX for the 27B (downloads its MLX build)
 # Options: --skip-llm --skip-comfyui --skip-refs --skip-search --skip-probe --source-model PATH
 . "$(dirname "$0")/lib/common.sh"

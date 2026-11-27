@@ -12,26 +12,26 @@ ALL = {m: Path(f"/models/{s.file}") for m, s in CATALOG.models.items()}
 
 
 def test_catalog_has_the_eight_models_and_user_roles():
-    assert set(CATALOG.models) == {"bonsai-8b", "ternary-8b", "bonsai-4b", "bonsai-2-27b", "bonsai-2-27b-abliterated",
+    assert set(CATALOG.models) == {"bonsai-8b", "ternary-8b", "bonsai-4b", "bonsai-2.5-27b", "bonsai-2.5-27b-abliterated",
                                    "qwen3.5-4b-heretic", "qwen3-1.7b-heretic", "qwen3-0.6b-heretic"}
-    assert CATALOG.tasks["synthesize"][0] == "bonsai-2-27b-abliterated"
-    assert CATALOG.tasks["critique"][0] == "bonsai-2-27b-abliterated"
+    assert CATALOG.tasks["synthesize"][0] == "bonsai-2.5-27b-abliterated"
+    assert CATALOG.tasks["critique"][0] == "bonsai-2.5-27b-abliterated"
     assert CATALOG.tasks["worker"][:2] == ["ternary-8b", "qwen3.5-4b-heretic"]
     assert CATALOG.tasks["route"][0] == "qwen3-1.7b-heretic"
     assert CATALOG.tasks["filter"][0] == "bonsai-4b"
     # 1-bit Bonsai-8B and Qwen3-0.6B are only fallbacks.
     assert CATALOG.tasks["worker"].index("bonsai-8b") > CATALOG.tasks["worker"].index("qwen3.5-4b-heretic")
     assert CATALOG.tasks["route"][-1] == "qwen3-0.6b-heretic"
-    assert CATALOG.models["bonsai-2-27b-abliterated"].file == "Ternary-Bonsai-2-27B-PTQ1_0-abliterated.gguf"
+    assert CATALOG.models["bonsai-2.5-27b-abliterated"].file == "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf"
 
 
 def test_large_model_never_chosen_while_leader_resident():
     rank = Rank()
     sel = select_model("synthesize", CATALOG, rank, ALL, 20000, leader_resident=True, reserve_mb=0)
     assert not sel.model.large
-    assert "27B（llama.cpp）" in sel.skipped["bonsai-2-27b-abliterated"]
+    assert "27B（llama.cpp）" in sel.skipped["bonsai-2.5-27b-abliterated"]
     sel = select_model("synthesize", CATALOG, rank, ALL, 20000, leader_resident=False, reserve_mb=0)
-    assert sel.model.id == "bonsai-2-27b-abliterated"
+    assert sel.model.id == "bonsai-2.5-27b-abliterated"
 
 
 def test_comfy_resident_also_excludes_large():
@@ -83,8 +83,8 @@ def test_override_is_refused_instead_of_silently_switching():
 
 def test_exclude_after_failed_start():
     sel = select_model("synthesize", CATALOG, Rank(), ALL, 30000, leader_resident=False,
-                       exclude=("bonsai-2-27b-abliterated",))
-    assert sel.model.id == "bonsai-2-27b"
+                       exclude=("bonsai-2.5-27b-abliterated",))
+    assert sel.model.id == "bonsai-2.5-27b"
 
 
 def test_available_models_checks_size(tmp_path):

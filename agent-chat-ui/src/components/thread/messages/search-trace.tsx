@@ -668,7 +668,7 @@ export type ChatModeInfo = {
   requested?: "fast" | "think" | "auto";
   reason?: string;
   label?: string;
-  // e.g. "Bonsai 2 27B abliterated は思考を表示しません" (a model without visible thinking in think mode)
+  // e.g. "Bonsai 2.5 27B abliterated は思考を表示しません" (a model without visible thinking in think mode)
   note?: string;
 };
 

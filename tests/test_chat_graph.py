@@ -467,15 +467,15 @@ async def test_search_proxy_mode_unloads_27b_before_readers_and_cleans_up(models
     assert events.index("llm:unload") < events.index("start:bonsai-4b")
     assert ("web", "alpha") in world.searches and ("news", "beta") in world.searches
     assert world.started.count("ternary-8b") == 2  # two parallel readers
-    assert world.started[-1] == "bonsai-2-27b-abliterated"  # proxy leader for critique + synthesis
-    assert world.started.count("bonsai-2-27b-abliterated") == 1  # kept between critique and synthesis
-    assert world.synth == ["bonsai-2-27b-abliterated"] and world.critiques == 1
+    assert world.started[-1] == "bonsai-2.5-27b-abliterated"  # proxy leader for critique + synthesis
+    assert world.started.count("bonsai-2.5-27b-abliterated") == 1  # kept between critique and synthesis
+    assert world.synth == ["bonsai-2.5-27b-abliterated"] and world.critiques == 1
     assert world.live == set() and job_lock.holder is None
     assert message.content.startswith("まとめた回答です [1]") and "**参照**" in message.content
     trace = message.additional_kwargs["search_trace"]
     assert trace["mode"] == "proxy"
     assert trace["roles"]["planner"].startswith("Qwen3.8 27B")
-    assert trace["roles"]["synthesizer"].startswith("Ternary-Bonsai-2-27B abliterated")
+    assert trace["roles"]["synthesizer"].startswith("Ternary-Bonsai-2.5-27B abliterated")
     assert [i["tool"] for i in trace["intents"]] == ["web", "news"]
     assert all(i["opened"] for i in trace["intents"])
     assert trace["claims_confirmed"] >= 2
@@ -487,7 +487,7 @@ async def test_search_proxy_mode_unloads_27b_before_readers_and_cleans_up(models
 async def test_search_resident_mode_keeps_27b_and_never_starts_large_bonsai(models_dir):
     world = World(free_mb=60000)  # plenty of memory: the readers fit next to the 27B
     state, message = await _run("/search something", world, _settings(models_dir), mode="think")
-    assert "bonsai-2-27b-abliterated" not in world.started and "bonsai-2-27b" not in world.started
+    assert "bonsai-2.5-27b-abliterated" not in world.started and "bonsai-2.5-27b" not in world.started
     assert world.synth == ["llm"]
     assert world.events[-1] == "llm:unload"  # unloaded after the final answer
     assert message.additional_kwargs["search_trace"]["mode"] == "resident"
@@ -518,7 +518,7 @@ async def test_search_with_a_remote_model_keeps_it_as_leader_and_unloads_nothing
     llm = FakeRemoteLLM(world)
     state, message = await _run("/search ROG Ally X", world, _settings(models_dir), mode="think", llm=llm)
     assert "llm:unload" not in world.events
-    assert "bonsai-2-27b-abliterated" not in world.started  # no proxy leader: the remote model critiques and writes
+    assert "bonsai-2.5-27b-abliterated" not in world.started  # no proxy leader: the remote model critiques and writes
     assert world.synth == ["llm"] and world.critiques == 1
     assert world.started.count("ternary-8b") == 2 and world.live == set() and job_lock.holder is None
     trace = message.additional_kwargs["search_trace"]
@@ -648,16 +648,16 @@ async def test_lm_studio_down_plans_with_local_proxy(models_dir):
     lm = FakeLlamaRouter(world, up=False)
     state, message = await _run("/search offline", world, _settings(models_dir), llm=lm, mode="think")
     assert "llm:chat" not in world.events
-    assert world.started[0] == "bonsai-2-27b-abliterated"  # planner = proxy leader, kept for synthesis
-    assert world.started.count("bonsai-2-27b-abliterated") == 1
-    assert world.synth == ["bonsai-2-27b-abliterated"]
+    assert world.started[0] == "bonsai-2.5-27b-abliterated"  # planner = proxy leader, kept for synthesis
+    assert world.started.count("bonsai-2.5-27b-abliterated") == 1
+    assert world.synth == ["bonsai-2.5-27b-abliterated"]
 
 
 async def test_proxy_start_failure_tries_next_candidate(models_dir):
     world = World()
-    world.crash = {"bonsai-2-27b-abliterated"}
+    world.crash = {"bonsai-2.5-27b-abliterated"}
     state, message = await _run("/search topic", world, _settings(models_dir), mode="think")
-    assert world.synth == ["bonsai-2-27b"]
+    assert world.synth == ["bonsai-2.5-27b"]
 
 
 async def test_contradictions_are_reported_with_both_cards(models_dir):
@@ -984,10 +984,10 @@ async def test_picked_model_writes_the_reply_and_is_named(models_dir, monkeypatc
     monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
     world = World()
     settings = _settings(models_dir)
-    state, message = await _run("こんにちは", world, settings, inference_model="bonsai-2-27b-abliterated")
+    state, message = await _run("こんにちは", world, settings, inference_model="bonsai-2.5-27b-abliterated")
     assert message.content == "こんにちは！"
     info = message.additional_kwargs["model_info"]
-    assert info == {"kind": "inference", "id": "bonsai-2-27b-abliterated", "label": "Bonsai 2 27B abliterated",
+    assert info == {"kind": "inference", "id": "bonsai-2.5-27b-abliterated", "label": "Bonsai 2.5 27B abliterated",
                     "thinking": False}
 
 
@@ -995,7 +995,7 @@ async def test_model_without_thinking_answers_without_it_in_think_mode(models_di
     monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
     world = World()
     state, message = await _run("こんにちは", world, _settings(models_dir), mode="think",
-                                inference_model="bonsai-2-27b-abliterated")
+                                inference_model="bonsai-2.5-27b-abliterated")
     assert [t for t in world.thinking if t[0] == "llm"] and all(not t[2] for t in world.thinking if t[0] == "llm")
     assert "thinking" not in message.additional_kwargs
     assert "思考を表示しません" in message.additional_kwargs["chat_mode"]["note"]
@@ -1023,5 +1023,5 @@ async def test_search_plan_runs_on_the_picked_model(models_dir, monkeypatch):
     monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
     world = World()
     state, message = await _run("検索: alpha の最新", world, _settings(models_dir),
-                                inference_model="bonsai-2-27b-abliterated")
-    assert state["search"]["roles"]["planner"] == "Bonsai 2 27B abliterated（llama.cpp）"
+                                inference_model="bonsai-2.5-27b-abliterated")
+    assert state["search"]["roles"]["planner"] == "Bonsai 2.5 27B abliterated（llama.cpp）"

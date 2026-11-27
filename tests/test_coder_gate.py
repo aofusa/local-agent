@@ -223,11 +223,11 @@ async def test_turn_sends_the_picked_inference_model(monkeypatch):
     monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
     lm = LM(_chunks({"content": "ok"}))
     status, raw = await _post(_app(lm), {"messages": [{"role": "user", "content": "hi"}],
-                                         "inference_model": "bonsai-2-27b-abliterated"})
+                                         "inference_model": "bonsai-2.5-27b-abliterated"})
     assert status == 200
-    assert lm.bodies[0]["model"] == "bonsai-2-27b-abliterated"
+    assert lm.bodies[0]["model"] == "bonsai-2.5-27b-abliterated"
     done = [d for e, d in _events(raw) if e == "done"][0]
-    assert done["model"] == "bonsai-2-27b-abliterated"
+    assert done["model"] == "bonsai-2.5-27b-abliterated"
 
 
 async def test_turn_without_a_model_keeps_the_router_default(monkeypatch):
@@ -244,7 +244,7 @@ async def test_turn_uses_the_models_context(monkeypatch):
     status, raw = await _post(_app(LM()), {"messages": long})
     assert ("error", "context_overflow") in [(e, d.get("code")) for e, d in _events(raw)]
     lm = LM(_chunks({"content": "ok"}))
-    status, raw = await _post(_app(lm), {"messages": long, "inference_model": "bonsai-2-27b-abliterated"})
+    status, raw = await _post(_app(lm), {"messages": long, "inference_model": "bonsai-2.5-27b-abliterated"})
     assert [e for e, _ in _events(raw)][-1] == "done"
 
 
@@ -257,17 +257,17 @@ async def test_unknown_inference_model_is_400(value, code):
 
 
 async def test_disabled_inference_model_is_400(monkeypatch):
-    monkeypatch.setenv("HOST_MODELS_DISABLE", "bonsai-2-27b-abliterated")
+    monkeypatch.setenv("HOST_MODELS_DISABLE", "bonsai-2.5-27b-abliterated")
     status, raw = await _post(_app(LM()), {"messages": [{"role": "user", "content": "hi"}],
-                                           "inference_model": "bonsai-2-27b-abliterated"})
+                                           "inference_model": "bonsai-2.5-27b-abliterated"})
     assert status == 400 and json.loads(raw)["code"] == "model_unavailable"
 
 
 async def test_health_reports_the_defaults(monkeypatch):
-    monkeypatch.setenv("DEFAULT_INFERENCE_MODEL", "bonsai-2-27b-abliterated")
+    monkeypatch.setenv("DEFAULT_INFERENCE_MODEL", "bonsai-2.5-27b-abliterated")
     monkeypatch.setenv("DEFAULT_IMAGE_MODEL", "wulver")
     app = _app(LM())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://host") as client:
         body = (await client.get("/coder/health")).json()
-    assert body["inference_default"] == "bonsai-2-27b-abliterated" and body["image_default"] == "wulver"
-    assert body["model"] == "bonsai-2-27b-abliterated" and body["context"] == 8192
+    assert body["inference_default"] == "bonsai-2.5-27b-abliterated" and body["image_default"] == "wulver"
+    assert body["model"] == "bonsai-2.5-27b-abliterated" and body["context"] == 8192

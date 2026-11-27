@@ -1,7 +1,7 @@
 """Claim-level verification for the chat tab (docs/claim-verification-design.md). No model calls here.
 
 The search readers produce ``EvidenceCard``s. A leader model (the same
-Ternary-Bonsai-2-27B process as the critic) splits the question into claims and judges each claim against the
+Ternary-Bonsai-2.5-27B process as the critic) splits the question into claims and judges each claim against the
 cards only; the synthesizer writes from the supported and partial claims; the final text is audited once more
 and the sentences that lost their support are deleted (``drop_sentences``), never rewritten.
 

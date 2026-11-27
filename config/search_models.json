@@ -1,8 +1,8 @@
 {
   "_comment": "Local models for the chat tab's search agent. Run only on the PrismML llama.cpp fork (scripts/setup-llamacpp.ps1), never in LM Studio or ComfyUI. Sizes are the GGUF sizes in bytes; mem_mb is a first guess (weights + 4k context) that scripts/probe-bonsai.ps1 replaces with a measurement in tools/bonsai/rank.json. sha256 values come from the Hugging Face / GitHub release metadata and are checked after download.",
-  "llama_release": "prism-b10754-2459f68",
+  "llama_release": "prism-b12232-f702476",
   "llama_asset": "llama-{tag}-bin-win-vulkan-x64.zip",
-  "llama_sha256": "790c979ca73f8b57c5a89ae782e952d8641e64280df4a11664198245f81e9df7",
+  "llama_sha256": "9c9799c56a5290079fe0b40be79278eb54ba2c07392a33e1f67dd3df6f3ffcfc",
   "llama_repo": "PrismML-Eng/llama.cpp",
   "llama_branch": "prism",
   "models": [
@@ -40,23 +40,23 @@
       "thinking": "qwen3"
     },
     {
-      "id": "bonsai-2-27b",
-      "label": "Ternary-Bonsai-2-27B (PTQ1_0)",
-      "repo": "prism-ml/Ternary-Bonsai-2-27B-gguf",
-      "file": "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-      "size": 5946648928,
-      "sha256": "53107f530aa52eb00912263ab1ee29bd199261c87cd7b4ad4ca1318c1fe33ee3",
+      "id": "bonsai-2.5-27b",
+      "label": "Ternary-Bonsai-2.5-27B (PTQ1_0)",
+      "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+      "file": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+      "size": 5993834848,
+      "sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
       "mem_mb": 6900,
       "class": "large",
       "thinking": "qwen3"
     },
     {
-      "id": "bonsai-2-27b-abliterated",
-      "label": "Ternary-Bonsai-2-27B abliterated (PTQ1_0, Override-6)",
-      "repo": "Override-6/Ternary-Bonsai-2-27B-abliterated-gguf",
-      "file": "Ternary-Bonsai-2-27B-PTQ1_0-abliterated.gguf",
-      "size": 5946648928,
-      "sha256": "0b3106548351a309b080951705cf978bf3d49288df127d8f99e39d7af47378ed",
+      "id": "bonsai-2.5-27b-abliterated",
+      "label": "Ternary-Bonsai-2.5-27B abliterated (PTQ1_0, AtomicChat)",
+      "repo": "AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF",
+      "file": "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf",
+      "size": 5993834848,
+      "sha256": "f6b5f856c3981ff5ba1db1ce13cdf1ca85f2f701d26ce287e03983b659b681b4",
       "mem_mb": 6900,
       "class": "large",
       "thinking": "qwen3"
@@ -95,7 +95,7 @@
       "thinking": "qwen3"
     }
   ],
-  "_tasks": "Preference order per task before probing (Grok-style graph: route -> plan -> search -> read -> critique -> synthesize). route = classify an ambiguous chat message (search or not) and rewrite the query (Qwen3-1.7B); plan = split the question into search intents when LM Studio's Qwen3.8 27B is not used; filter = relevant / not relevant on titles and snippets (Bonsai-4B); worker = the reader: opens pages with a tool call and extracts fact cards (Ternary-Bonsai-8B); critique = coverage gaps for at most one more search; synthesize = the single cited answer. critique and synthesize run on the Ternary-Bonsai-2-27B abliterated proxy when the 27B in LM Studio does not fit next to the readers. Bonsai-8B (1-bit) and Qwen3-0.6B are kept only as last fallbacks.",
+  "_tasks": "Preference order per task before probing (Grok-style graph: route -> plan -> search -> read -> critique -> synthesize). route = classify an ambiguous chat message (search or not) and rewrite the query (Qwen3-1.7B); plan = split the question into search intents when the router's Qwen3.8 27B is not used; filter = relevant / not relevant on titles and snippets (Bonsai-4B); worker = the reader: opens pages with a tool call and extracts fact cards (Ternary-Bonsai-8B); critique = coverage gaps for at most one more search; synthesize = the single cited answer. critique and synthesize run on the Ternary-Bonsai-2.5-27B abliterated proxy when the 27B does not fit next to the readers. Bonsai-8B (1-bit) and Qwen3-0.6B are kept only as last fallbacks.",
   "tasks": {
     "route": [
       "qwen3-1.7b-heretic",
@@ -103,8 +103,8 @@
       "qwen3-0.6b-heretic"
     ],
     "plan": [
-      "bonsai-2-27b-abliterated",
-      "bonsai-2-27b",
+      "bonsai-2.5-27b-abliterated",
+      "bonsai-2.5-27b",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ],
@@ -118,17 +118,17 @@
       "qwen3.5-4b-heretic",
       "bonsai-8b",
       "qwen3-1.7b-heretic",
-      "bonsai-2-27b"
+      "bonsai-2.5-27b"
     ],
     "critique": [
-      "bonsai-2-27b-abliterated",
-      "bonsai-2-27b",
+      "bonsai-2.5-27b-abliterated",
+      "bonsai-2.5-27b",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ],
     "synthesize": [
-      "bonsai-2-27b-abliterated",
-      "bonsai-2-27b",
+      "bonsai-2.5-27b-abliterated",
+      "bonsai-2.5-27b",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ]
