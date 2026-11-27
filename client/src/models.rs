@@ -153,7 +153,7 @@ mod tests {
             "inference": [
                 {"id": "qwen3.8-27b-abliterated", "label": "Qwen 3.8 27B abliterated", "available": true, "reason": "",
                  "context": 4096, "thinking": true},
-                {"id": "bonsai-2-27b-abliterated", "label": "Bonsai 2 27B abliterated", "available": true, "reason": "",
+                {"id": "bonsai-2.5-27b-abliterated", "label": "Bonsai 2.5 27B abliterated", "available": true, "reason": "",
                  "context": 8192, "thinking": false}
             ],
             "image": [
@@ -168,9 +168,9 @@ mod tests {
     #[test]
     fn exact_ids_only() {
         let m = models();
-        assert_eq!(pick(&m, Kind::Inference, "bonsai-2-27b-abliterated").unwrap().context, 8192);
+        assert_eq!(pick(&m, Kind::Inference, "bonsai-2.5-27b-abliterated").unwrap().context, 8192);
         let err = pick(&m, Kind::Inference, "bonsai").unwrap_err();
-        assert!(err.contains("一覧にありません") && err.contains("bonsai-2-27b-abliterated"), "{err}");
+        assert!(err.contains("一覧にありません") && err.contains("bonsai-2.5-27b-abliterated"), "{err}");
         assert!(pick(&m, Kind::Inference, "Qwen 3.8 27B abliterated").is_err());
         assert!(pick(&m, Kind::Inference, "QWEN3.8-27B-ABLITERATED").is_err());
         assert!(pick(&m, Kind::Image, "qwen3.8-27b-abliterated").is_err()); // not an image model

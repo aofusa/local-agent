@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn status_line_never_wraps() {
         let theme = Theme { mode: crate::art::ColorMode::Plain };
-        let models = "model:Bonsai 2 27B abliterated  image:Wulver (Krea 2)";
+        let models = "model:Bonsai 2.5 27B abliterated  image:Wulver (Krea 2)";
         for cols in [60usize, 80, 110, 160] {
             let line = status_line(&theme, Permission::Auto, Mode::Auto, models, cols);
             assert!(width(&line) < cols, "{cols}: {line}");

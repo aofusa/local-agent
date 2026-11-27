@@ -413,9 +413,9 @@ mod tests {
     #[test]
     fn model_ids_are_shape_checked_and_empty_is_the_default() {
         let mut c = Config::default();
-        let env = env_layer(|k| (k == "CIRKA_INFERENCE_MODEL").then(|| "bonsai-2-27b-abliterated".to_string()));
+        let env = env_layer(|k| (k == "CIRKA_INFERENCE_MODEL").then(|| "bonsai-2.5-27b-abliterated".to_string()));
         c.apply(&env, "environment").unwrap();
-        assert_eq!(c.inference_model.as_deref(), Some("bonsai-2-27b-abliterated"));
+        assert_eq!(c.inference_model.as_deref(), Some("bonsai-2.5-27b-abliterated"));
         c.apply(&FileConfig { inference_model: Some("".into()), ..Default::default() }, "project").unwrap();
         assert_eq!(c.inference_model, None);
         assert!(c.apply(&FileConfig { image_model: Some("Wulver XL".into()), ..Default::default() }, "x").is_err());

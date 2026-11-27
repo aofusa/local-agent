@@ -169,10 +169,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cirka-sess-{}", uuid::Uuid::new_v4()));
         let mut s = Session::create(&dir, Path::new("/w"), "h").unwrap();
         assert_eq!(load(&s.path).unwrap().models, None);
-        s.append_models(Some("bonsai-2-27b-abliterated"), None);
-        s.append_models(Some("bonsai-2-27b-abliterated"), Some("wulver"));
+        s.append_models(Some("bonsai-2.5-27b-abliterated"), None);
+        s.append_models(Some("bonsai-2.5-27b-abliterated"), Some("wulver"));
         let loaded = load(&s.path).unwrap();
-        assert_eq!(loaded.models, Some((Some("bonsai-2-27b-abliterated".into()), Some("wulver".into()))));
+        assert_eq!(loaded.models, Some((Some("bonsai-2.5-27b-abliterated".into()), Some("wulver".into()))));
         std::fs::remove_dir_all(dir).ok();
     }
 
