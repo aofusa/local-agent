@@ -63,7 +63,7 @@
 | id | 表示名 | ファイル | context | 思考 | パラメータ | 出典 |
 |---|---|---|---|---|---|---|
 | `qwen3.8-27b-abliterated` | Qwen 3.8 27B abliterated | `config/llm_model.json`（IQ3_M、mmproj あり）。macOS は MLX 4bit 版（`setup-mlx.sh`）も可 | 4096 | あり | temp 0.4、repeat-penalty 1.1（v0.11 と同じ。タグの JSON を閉じさせるため） | 公式の推奨（思考なし: temp 0.7、top-p 0.8、top-k 20、presence-penalty 1.5）より低い温度は、タグ生成の安定を優先して v0.11 の値を保った |
-| `bonsai-2-27b-abliterated` | Bonsai 2 27B abliterated | `config/search_models.json` の同じ id（PTQ1_0、5.9GB。検索の代理リーダーと同じファイル） | 8192 | なし（思考モードでも本文だけ） | temp 0.7、top-p 0.8、top-k 20、min-p 0.05、presence-penalty 1.5、repeat-penalty 1.0、GPU にすべての層 | [Ternary Bonsai 2 27B の推奨](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf)（思考なし: temperature 0.7、top_p 0.8。min_p 0.05 は llama.cpp の既定）、[Qwen3.8 の思考なしの推奨](https://unsloth.ai/docs/models/qwen3.8)（top_k 20、presence_penalty 1.5） |
+| `bonsai-2.5-27b-abliterated` | Bonsai 2.5 27B abliterated | `config/search_models.json` の同じ id（PTQ1_0、6.0GB。検索の代理リーダーと同じファイル） | 8192 | なし（思考モードでも本文だけ） | temp 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0、GPU にすべての層 | [Ternary Bonsai 2.5 27B の推奨](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)（思考なし: temperature 0.7、top_p 0.8、top_k 20、min_p 0.0、presence_penalty 1.5、repetition_penalty 1.0） |
 
 画像のタグ生成（ComfyUI のワークフロー）は、選んだ推論モデルによらずルータの `LLM_MODEL` を使います。
 
@@ -91,7 +91,7 @@
 | `context` / `thinking` / `vision` | ローカルのモデルと同じ。`context` は接続先の文脈の大きさに合わせます |
 
 - 一覧（`GET /models`）は接続先の `GET <url>/models` を聞き、つながらない・認証を拒否した・モデルが無いときは理由つきで使えないと出します。選んで送ると接続先が答え、つながらなければエラーになります（ローカルのモデルに替わりません）。
-- 別ホストのモデルはこの端末のメモリを使わないので、unload しません。検索で計画を担当したときは、そのまま批評と統合も行い、代理リーダー（Ternary-Bonsai-2-27B）を起動しません。
+- 別ホストのモデルはこの端末のメモリを使わないので、unload しません。検索で計画を担当したときは、そのまま批評と統合も行い、代理リーダー（Ternary-Bonsai-2.5-27B）を起動しません。
 - 画像タブのタグ生成は、このリストの選択によらず、この端末のルータ（`LLM_URL` / `LLM_MODEL`）です。
 - ローカルのルータのプリセットには入りません（`setup-llm` は飛ばします）。一覧の先頭は `setup-llm.sh` が既定に使うため、別ホストの項目は後ろに置いてください。
 - 同梱の `mac-bonsai-2-27b-abliterated`（`llamacpp`）と `mac-bonsai-2-27b-openai`（`openai`）は、開発時の確認機（macOS）のルータへ SSH のポート転送（`ssh -L 127.0.0.1:18090:127.0.0.1:8090 <mac>`）で届く URL です。確認の後にサーバと転送は止めたので、ふだんは「接続先に接続できません」と出るだけです（`HOST_MODELS_DISABLE` で隠せます）。

@@ -15,11 +15,11 @@
 | モデル | 位置づけ | 決め方と評価 |
 |---|---|---|
 | Huihui Qwen3.8 27B Abliterated（IQ3_M、mmproj 付き） | 既定の推論モデル。画像のタグ生成、チャットの会話・文章・コード、検索の計画、cirka | 利用者の指定（v0.1.0）。Danbooru タグの JSON を安定して返し、拒否で止まらない abliterated 版を使う |
-| Ternary-Bonsai-2-27B abliterated（PTQ1_0、Override-6） | 選べる推論モデル（v0.12.0）。検索の代理リーダーと同じファイル | 利用者の指定。思考を表示しないモデルとして扱う。context 8192 で、Qwen（4096）より長い会話が入る |
+| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、context 8192 で Qwen（4096）より長い会話が入る |
 
 ### 別ホストの推論モデル（v0.13.0）
 
-`config/host_models.json` の `endpoint` で、ほかの PC の llama.cpp や OpenAI 互換サービスのモデルも推論モデルとして選べる（[remote-llm-design.md](remote-llm-design.md)）。同梱の 2 項目は、確認機（Mac）のルータで動く Ternary-Bonsai-2-27B abliterated（ローカルの項目と同じ GGUF とパラメータ、context 8192、思考なし）を、`llamacpp` と `openai` の 2 つの話し方で呼ぶもので、新しいモデルの採用ではない。評価は接続（一覧、補完、tool calling、検索の計画と統合、主張の検証）だけで、モデルの質はローカルの Bonsai と同じとみなした。
+`config/host_models.json` の `endpoint` で、ほかの PC の llama.cpp や OpenAI 互換サービスのモデルも推論モデルとして選べる（[remote-llm-design.md](remote-llm-design.md)）。同梱の 2 項目は、確認機（Mac）のルータに残している Ternary-Bonsai-2-27B abliterated（context 8192、思考なし）を、`llamacpp` と `openai` の 2 つの話し方で呼ぶもので、新しいモデルの採用ではない。評価は接続（一覧、補完、tool calling、検索の計画と統合、主張の検証）だけで、ローカルを Bonsai 2.5 に更新したあとも確認機のまま残して共存を確かめた。
 
 ### Qwen3.8 27B の量子化と設定
 
@@ -35,17 +35,18 @@
 
 モデルを動かすサーバは LM Studio から llama.cpp（PrismML fork の llama-server、ルータモード）に替えた。検索モデルと同じ build にまとめ、モデルの load / unload をワークフローとチャットタブから確実に扱うためである。利用者の確認依頼に対して、変更前の LM Studio のファイルと変更後のファイルが同じことを確かめた（12,768,332,704 バイト、SHA-256 `2554601c…3595a4` で一致。mmproj も同じファイル）。モデルも読み込み方の設定も変わっていない。
 
-### Bonsai 2 27B を推論モデルとして選べるようにしたこと（v0.12.0）
+### Bonsai 2 27B の採用（v0.12.0）と Bonsai 2.5 27B への更新（v0.14.1）
 
-- サンプリングは配布元の思考なしの推奨（temperature 0.7、top-p 0.8、top-k 20）に、llama.cpp の既定の min-p 0.05、Qwen 系の思考なしの presence-penalty 1.5 を合わせた。1-bit / ternary の重みで 6.9GB なので、すべての層を GPU に置く。
+- サンプリングは Bonsai 2.5 配布元の思考なしの推奨（temperature 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0）を使う（v0.12.0 の Bonsai 2 では min-p 0.05）。1-bit / ternary の重みで約 6.0GB（メモリ約 6.8〜7.2GB）なので、すべての層（64 層）を GPU に置く。
 - ルータのプリセットにも節として入れる（検索の代理リーダーと同じファイルを参照し、二重に置かない）。
+- Bonsai 2.5 では tool calling とコーディングエージェント性能が大きく上がった（配布元評価: tool calling 平均 67.0→77.2、SWE-bench Verified 60.8→75.6）。検閲解除版は、Apache-2.0 で residual-projection 重み abliteration を行った `AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`（PTQ1_0）を選んだ（`dealignai` 版は外部エンドポイント提供を禁じる独自ライセンス、`Kujira` の CHiPS 版は PTQ1_0 無し・作者欠陥警告中のため採らなかった）。同じ `prism-b12232-f702476` での 3 回反復計測でも、48 層の線形 Attention の `ssm_alpha` / `ssm_beta` が F32 になったことで RSS が約 45MB 増える一方、decode 11.7 tok/s（Bonsai 2 abliterated は 11.4 tok/s）、prefill 30.1 tok/s（同 26.5 tok/s）と速くなった。
 - macOS の確認機では空きディスクが少なく Qwen が入らないため、Bonsai が推論・タグ生成の両方を担った。Bonsai はタグの JSON を正しく返し（`split mode=json`）、検索の計画・統合と cirka の作業も完了した。
 
 ### macOS と MLX（v0.12.0）
 
 - 利用者の「可能なら MLX を優先」に従い、MLX 版があるモデルは MLX で動かす仕組み（`furry_agent.mlx_router`）を入れた。
 - Qwen3.8 27B abliterated の MLX 4bit 版（14.1GB）は一覧に載せたが、確認機の空きディスク（約 20GB）には GGUF 版（12.7GB）とも入らなかった。
-- Bonsai 2 27B abliterated の MLX 版は無い。PrismML の MLX 版は abliterated ではなく、独自のランタイムが要る。そのため Mac でも Bonsai は llama.cpp（Metal）で動かした。
+- Bonsai 2 / 2.5 27B の MLX 2-bit 版（`prism_hadamard_qwen35`）は標準の `mlx_lm.server` では読めず同梱の独自ランタイムが要るため、Mac でも Bonsai は llama.cpp（Metal）で動かす。
 - MLX の経路は小さな MLX モデル（Qwen3-0.6B 4bit）で確かめた。
 
 ## 検索モデル（チャットタブ）
@@ -55,27 +56,27 @@
 | モデル | 採否 | 役割 | 理由（この端末の実測） |
 |---|---|---|---|
 | Qwen3.8 27B abliterated | 計画だけ採用 | 検索意図に分ける | 指定どおり最初の処理だけ担当。ロード中は空きメモリが 0.1〜0.8GB まで減り reader が載らないため、計画のあと unload する（ロード約 2 分） |
-| Ternary-Bonsai-2-27B abliterated（PTQ1_0） | 採用 | 批評・統合（代理リーダー） | 6.8GB で 27B 系の品質。計画・批評・統合の検証に合格（起動 7 秒、8.9 tok/s）。拒否が少なく、出典の批評で止まりにくい。27B の代理として利用者が指定 |
-| Ternary-Bonsai-8B（PQ2_0） | 採用 | reader（最大 3 体） | ツール呼び出しと事実カードの検証に合格。2.9GB で、代理 27B を除いた空きに 3 体入る（29 tok/s） |
-| Bonsai-4B（1-bit） | 採用 | フィルタ | 関係あり / なしの判定に合格。1.4GB、46 tok/s と最も軽い。抽出や回答には使わない |
-| Qwen3-1.7B-heretic（Q4_K_M） | 採用 | ルータ（検索の要否、検索語の書き換え） | 要る / 要らないの両方を正しく判定。起動 1.8 秒、59 tok/s。フィルタと reader の予備も兼ねる |
-| Qwen3.5-4B-heretic（Q4_K_M） | 予備 | reader・ルータ・批評・統合の 2〜3 番手 | 全タスクに合格したが、3.6GB と重く 19.8 tok/s と遅い |
-| Ternary-Bonsai-2-27B（通常版） | 予備 | 批評・統合の 2 番手 | 全タスクに合格（6.6GB、8.0 tok/s）。abliterated 版の方が拒否されにくいため 2 番手。abliterated 版の起動に失敗すると自動でこちらを使う |
+| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 批評・統合（代理リーダー） | 6.8GB で 27B 系の品質。計画・批評・統合の検証に合格（起動 7.0 秒、10.1 tok/s、ウォーム時 11.7 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
+| Ternary-Bonsai-8B（PQ2_0） | 採用 | reader（最大 3 体） | ツール呼び出しと事実カードの検証に合格。2.9GB で、代理 27B を除いた空きに 3 体入る（33.6 tok/s） |
+| Bonsai-4B（1-bit） | 採用 | フィルタ | 関係あり / なしの判定に合格。1.4GB、42.8 tok/s と最も軽い。抽出や回答には使わない |
+| Qwen3-1.7B-heretic（Q4_K_M） | 採用 | ルータ（検索の要否、検索語の書き換え） | 要る / 要らないの両方を正しく判定。起動 1.8 秒、69.6 tok/s。フィルタと reader の予備も兼ねる |
+| Qwen3.5-4B-heretic（Q4_K_M） | 予備 | reader・ルータ・批評・統合の 2〜3 番手 | 全タスクに合格したが、3.5GB と重く 23.8 tok/s と遅い |
+| Ternary-Bonsai-2.5-27B（通常版） | 予備 | 批評・統合の 2 番手 | 全タスクに合格（6.6GB、9.4 tok/s、ウォーム時 11.7 tok/s）。abliterated 版の方が拒否されにくいため 2 番手。abliterated 版の起動に失敗すると自動でこちらを使う |
 | Bonsai-8B（1-bit） | 予備（原則不採用） | reader の 3 番手 | reader の検証に合格し、速度は Ternary 8B と同じで 1.9GB と軽い。「同じ帯域なら Ternary 8B が上」という方針で順位を下げた（品質差はこの端末では比べていない） |
 | Qwen3-0.6B-heretic（Q8_0） | 予備（最後） | フィルタ・ルータの最後 | 旧形式のルータの判定に不合格（分類の精度が足りない）。v0.5.0 のルータ形式には合格したのでルータの 3 番手。フィルタも合格 |
 
-検証の実測（`scripts\probe-bonsai.ps1`、Vulkan、すべての層を GPU）:
+検証の実測（`scripts\probe-bonsai.ps1`、`prism-b12232-f702476`、Vulkan、すべての層を GPU）:
 
 | モデル | 起動 | メモリ | 生成速度 | 合格したタスク |
 |---|---|---|---|---|
-| Ternary-Bonsai-8B PQ2_0 | 2.3 s | 2,903 MB | 29.3 tok/s | plan, worker, critique, synthesize |
-| Bonsai-8B Q1_0 | 2.9 s | 1,890 MB | 29.4 tok/s | worker |
-| Bonsai-4B Q1_0 | 2.3 s | 1,397 MB | 45.9 tok/s | filter |
-| Ternary-Bonsai-2-27B PTQ1_0 | 11.1 s | 6,567 MB | 8.0 tok/s | plan, worker, critique, synthesize |
-| Ternary-Bonsai-2-27B abliterated PTQ1_0 | 7.0 s | 6,757 MB | 8.9 tok/s | plan, critique, synthesize |
-| Qwen3.5-4B-heretic Q4_K_M | 5.0 s | 3,612 MB | 19.8 tok/s | route, plan, worker, critique, synthesize |
-| Qwen3-1.7B-heretic Q4_K_M | 1.8 s | 1,909 MB | 59.3 tok/s | route, filter, worker |
-| Qwen3-0.6B-heretic Q8_0 | 1.8 s | 1,403 MB | 105.8 tok/s | filter（旧形式の route は不合格） |
+| Ternary-Bonsai-8B PQ2_0 | 3.4 s | 2,943 MB | 33.6 tok/s | plan, worker, critique, synthesize |
+| Bonsai-8B Q1_0 | 6.6 s | 1,975 MB | 28.0 tok/s | worker |
+| Bonsai-4B Q1_0 | 1.8 s | 1,366 MB | 42.8 tok/s | filter |
+| Ternary-Bonsai-2.5-27B PTQ1_0 | 10.5 s | 6,551 MB | 9.4 tok/s | plan, worker, critique, synthesize |
+| Ternary-Bonsai-2.5-27B abliterated PTQ1_0 | 7.0 s | 6,809 MB | 10.1 tok/s | plan, critique, synthesize |
+| Qwen3.5-4B-heretic Q4_K_M | 4.4 s | 3,533 MB | 23.8 tok/s | route, plan, worker, critique, synthesize |
+| Qwen3-1.7B-heretic Q4_K_M | 1.8 s | 1,965 MB | 69.6 tok/s | route, filter, worker |
+| Qwen3-0.6B-heretic Q8_0 | 1.8 s | 1,360 MB | 118.1 tok/s | route, filter |
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
@@ -140,7 +141,7 @@ SDXL + ControlNet + IP-Adapter + エンコーダは GPU の予算（空き約 6.
 | Chroma の BF16 を読み込み時に fp8 へ落とす / Chroma の GGUF | 前者は 24GB 機で ComfyUI が落ちた。後者は ComfyUI-GGUF が要り、ワークフローが対応していない |
 | Flux 用の ControlNet / IP-Adapter（Chroma、Anima、Krea 2 の参照画像） | これらのモデルで動作を確かめていないため、元画像 1 枚の img2img だけに対応する |
 | Qwen3-0.6B-heretic を旧形式のルータに使う | 検索の要否の判定に落ちた |
-| Bonsai の MLX 版、Qwen の MLX 版（確認機の Mac） | Bonsai に使える MLX の abliterated 版が無い。Qwen の MLX 版はディスクに入らない |
+| Bonsai の MLX 版、Qwen の MLX 版（確認機の Mac） | Bonsai の MLX 版（`prism_hadamard_qwen35`）は標準の `mlx_lm.server` では読めず独自ローダが要る。Qwen の MLX 版はディスクに入らない |
 | 画像タブ・チャットタブでの動画の生成、テキストだけからの動画 | 対象外（AGENTS.md）。動画は動画タブの「画像 1 枚から動画」だけ |
 | Wan 2.2 TI2V-5B | 720p 専用で公式の 4 ステップ蒸留が無い。A14B がこの端末で動いたため、予備のまま |
 | LTX 2.3（22B）、MiniMax H3 | この端末の GPU とメモリに載らない（LTX は Q4 の GGUF でも 12GB を超える）。ライセンスも独自 |
@@ -162,4 +163,4 @@ SDXL + ControlNet + IP-Adapter + エンコーダは GPU の予算（空き約 6.
 - 依頼と検証の記録: 開発セッションでの利用者の依頼（使うモデルの指定、検索モデルの候補と代理リーダーの指定、v0.12.0 の候補一覧、LM Studio から llama.cpp への切り替え時のモデルの同一性の確認）と、そのときの検証結果。
 - 設計書と実装記録: [llm-comfyui-workflow-design.md](llm-comfyui-workflow-design.md)（初期値）、[chroma-hd-support-work-instruction.md](chroma-hd-support-work-instruction.md)、[chat-search-tor-bonsai-work-instruction.md](chat-search-tor-bonsai-work-instruction.md) §4（検索モデルの実測）、[llamacpp-router-design.md](llamacpp-router-design.md)（モデルの同一性）、[host-model-selection-design.md](host-model-selection-design.md) §16（v0.12.0 のモデル）、[image-to-video-design.md](image-to-video-design.md) §3・§11（動画モデルの選定と計測）、[decisions.md](decisions.md)、[troubleshooting.md](troubleshooting.md)、[usage.md](usage.md)。
 - コミット: `50eac1f`（IQ3_M を使う）、`413ac3d`（Chroma の fp8 変換）、`0729046` / `0ec9383`（検索モデルの採否と再検証）、`8e637a0`（LM Studio での生成速度）、`b56478c`（repeat-penalty 1.1）、`08a1b87`（同じ IQ3_M ファイル）、`07b00b3` / `d6d16f8`（v0.12.0 の画像モデル）。
-- 配布ページ: [QuantStack/Wan2.2-I2V-A14B-GGUF](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF)、[lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras)、[Wulver](https://civitai.com/models/2881657/wulver-krea-2)、[Indigo Furry Mix Anima](https://civitai.com/models/2787288/indigo-furry-mix-anima)、[Indigo Furry Mix XL](https://civitai.com/models/579632/indigo-furry-mix-xl)、[Yiff in Hell](https://civarchive.com/models/1570986)、[Nova Kemono XL](https://civitai.com/models/1641408/nova-kemono-xl)、[Ternary-Bonsai-2-27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf)、[Qwen3.8（Unsloth）](https://unsloth.ai/docs/models/qwen3.8)、[Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)。
+- 配布ページ: [QuantStack/Wan2.2-I2V-A14B-GGUF](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF)、[lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras)、[Wulver](https://civitai.com/models/2881657/wulver-krea-2)、[Indigo Furry Mix Anima](https://civitai.com/models/2787288/indigo-furry-mix-anima)、[Indigo Furry Mix XL](https://civitai.com/models/579632/indigo-furry-mix-xl)、[Yiff in Hell](https://civarchive.com/models/1570986)、[Nova Kemono XL](https://civitai.com/models/1641408/nova-kemono-xl)、[Ternary-Bonsai-2.5-27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)、[Ternary-Bonsai-2.5-27B-Uncensored](https://huggingface.co/AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF)、[Qwen3.8（Unsloth）](https://unsloth.ai/docs/models/qwen3.8)、[Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)。

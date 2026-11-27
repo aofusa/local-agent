@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.14.1 — Bonsai 2.5 27B への更新と PrismML llama.cpp b12232
+
+- この端末の Bonsai 2 27B を Bonsai 2.5 27B に更新した（`docs/models.md`）。
+  - 検索カタログ `config/search_models.json`: `bonsai-2.5-27b`（`prism-ml/Ternary-Bonsai-2.5-27B-GGUF`、PTQ1_0、5.99GB）と `bonsai-2.5-27b-abliterated`（`AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`、PTQ1_0、5.99GB、Apache-2.0 の residual-projection 重み abliteration）。小型の Bonsai（4B / 8B / Ternary 8B）は第 1 世代のまま。
+  - 選べるモデル `config/host_models.json`: ローカルの推論モデルを `bonsai-2.5-27b-abliterated`（`Bonsai 2.5 27B abliterated`）に替え、思考なしの推奨に合わせて `min-p` を `0.0` にした。確認機（Mac）のルータを指す `mac-bonsai-2-27b-abliterated` と `mac-bonsai-2-27b-openai` は確認機の設定のまま残した。
+  - PrismML の llama.cpp fork を `prism-b10754-2459f68` から `prism-b12232-f702476` に更新した（`</think>` 後の JSON `response_format` パース修正、ペナルティ併用時の `top-k` 高速化、MTP スキップ時の検査修正）。
+- 計測と確認（Windows の ROG Ally X、2026-11-28、`prism-b12232-f702476` Vulkan）:
+  - `probe-bonsai.ps1`: 8 モデルすべてが対象タスクに合格（`bonsai-2.5-27b-abliterated` は起動 7.0 秒・6,809MB・10.1 tok/s、`bonsai-2.5-27b` は起動 10.5 秒・6,551MB・9.4 tok/s）。ウォームアップ後の 3 回反復計測では RSS 約 7.16GB（Bonsai 2 比 +45MB）、decode 11.7 tok/s（同 +3〜10%）、prefill 30.1 tok/s（同 +14〜30%）、JSON・tool call の失敗 0/9。
+  - E2E 確認: チャットタブ（`bonsai-2.5-27b-abliterated`、思考非表示の注記と `model_info`）、Tor 検索（計画 → unload → reader → `Ternary-Bonsai-2.5-27B abliterated` 代理リーダーで統合・主張の突き合わせ・後始末）、`cirka 0.4.1`（`bonsai-2.5-27b-abliterated` でファイル作成 → コマンド実行）、画像タブ（yiffInHell VANTABLACK でタグ JSON → eject → 生成・保存）。
+  - 検証機（Mac、`192.168.11.53`）との確認: Mac から Windows の `:2024/models` と `:3000` に届き、`:8080`・`:8188`・`:9050` がループバック隔離されていること。SSH トンネル経由で Mac の `bonsai-2-27b-abliterated` をつなぐと 4 つの推論モデルがすべて使える状態になり、`mac-bonsai-2-27b-abliterated`（チャット）と `mac-bonsai-2-27b-openai`（`/coder/turn` の tool call）が Windows のルータを使わずに動くこと。
+  - pytest 778 件、UI の `tsc --noEmit`、cirka の `cargo test` 80 件と `cargo clippy` が通る。
+
 ## v0.14.0 — 動画タブ（画像 1 枚からケモノの短い動画、Wan 2.2 I2V A14B）
 
 - 動画タブ（`docs/image-to-video-design.md`、作業は `docs/image-to-video-work-instruction.md`）: 画像 1 枚と日本語の指示（空なら控えめな自然な動き）から、Wan 2.2 I2V A14B の GGUF（High / Low の 2 エキスパート、ComfyUI-GGUF）と lightx2v の 4 ステップ LoRA で短い動画（16fps、2 / 3 / 5 秒、h264 の mp4）を作る。ケモノに特化させる利用者の指定で、Furry Enhancer の Wan 2.2 V3（I2V）を既定の LoRA にし、動きの説明のプロンプト（`prompts/system_video_i2v.txt`、`prompts/system_vision_video.txt`）も耳・尾・毛並みの動きを優先し、ケモノの特徴を最後まで保つよう書く。
