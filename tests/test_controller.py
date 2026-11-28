@@ -115,7 +115,7 @@ async def test_same_text_twice_is_not_run_again(models_dir):
     state, message = await _run("Rust の最新版を調べてから要点を教えて", world, _settings(models_dir), mode="think")
     assert state["control"]["stop_reason"] == "repeat"
     assert len(state["control"]["trace"]) == 1
-    assert world.synth == ["bonsai-2-27b-abliterated"]  # one search only
+    assert world.synth == ["bonsai-2.5-27b-abliterated"]  # one search only
     assert "同じ依頼の繰り返し" in message.content and "上のメッセージ" in message.content
     assert "まとめた回答です" not in message.content  # the search answer is not posted twice
 
@@ -197,7 +197,7 @@ async def test_lm_studio_down_decides_with_the_proxy_and_stops_it(models_dir):
     state, message = await _run("Rust の最新版を調べてから要点を教えて", world, _settings(models_dir), llm=lm,
                                 mode="think")
     assert message.content == "代理で答えました。"
-    assert world.started == ["bonsai-2-27b-abliterated"] and world.live == set()
+    assert world.started == ["bonsai-2.5-27b-abliterated"] and world.live == set()
 
 
 # --- stage 2: search, then write -----------------------------------------------------------------------------------
@@ -211,7 +211,7 @@ async def test_search_then_write_then_final_without_posting_the_draft_twice(mode
     assert [k for k, _ in world.writer_inputs] == ["outline", "draft", "revise"]
     outline_input = world.writer_inputs[0][1]
     assert "参考資料" in outline_input and "まとめた回答です" in outline_input
-    assert len([s for s in world.searches]) >= 1 and world.synth == ["bonsai-2-27b-abliterated"]  # no 2nd search
+    assert len([s for s in world.searches]) >= 1 and world.synth == ["bonsai-2.5-27b-abliterated"]  # no 2nd search
     assert state["route"]["search_skipped"] is True
     draft = state["artifact"]["draft"]
     assert draft and draft not in message.content  # the draft is not posted again

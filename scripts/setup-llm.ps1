@@ -16,7 +16,7 @@
      OS, unless the requantized file was found in step 2. -Quant none uses the source as it is.
   4. Writes the router preset tools\llm\models.ini (scripts\host_models.py): one section per inference model of
      config\host_models.json whose GGUF exists, with its context and sampling parameters, GPU layers
-     (-GpuOffload share of the 27B's layers; the Bonsai 2 27B runs fully on the GPU), flash attention, 1 slot,
+     (-GpuOffload share of the 27B's layers; the Bonsai 2.5 27B runs fully on the GPU), flash attention, 1 slot,
      mmap loading, thinking off by default, idle sleep (frees the memory after sleep_idle_s seconds).
   5. Saves LLM_SERVER, LLM_PRESET, LLM_URL, LLM_MODEL, LLM_CONTEXT to .env and regenerates workflows\ when the
      model name or the URL differs from the templates.
@@ -138,7 +138,7 @@ if ($created -and $pinnedQuant -and (Split-Path -Leaf $target) -eq $pinnedQuant.
 Write-Ok "model: $target"
 
 Write-Step "ルータのプリセット（config\host_models.json の推論モデルごと。GPU offload $GpuOffload、thinking off）"
-# One section per inference model whose GGUF exists (the 27B above, the Bonsai 2 27B abliterated from
+# One section per inference model whose GGUF exists (the 27B above, the Bonsai 2.5 27B abliterated from
 # scripts\setup-search-models.ps1), with the model's own context and sampling (config\host_models.json "params").
 $preset = Join-Path $root "tools\llm\models.ini"
 $modelsDir = Get-DotEnvValue "BONSAI_MODELS_DIR" (Join-Path $root "tools\models")

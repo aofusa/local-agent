@@ -97,8 +97,8 @@ async def test_verified_search_order_one_leader_and_dropped_sentence(models_dir)
     state, message = await _run("/search topic", world, _vsettings(models_dir), mode="think")
     steps = [c[1] for c in _leader_calls(world)]
     assert steps == ["extract", "verify", "synth", "audit"]
-    assert {c[0] for c in _leader_calls(world)} == {"bonsai-2-27b-abliterated"}
-    assert world.started.count("bonsai-2-27b-abliterated") == 1  # critic, claims, synthesis and audit: one process
+    assert {c[0] for c in _leader_calls(world)} == {"bonsai-2.5-27b-abliterated"}
+    assert world.started.count("bonsai-2.5-27b-abliterated") == 1  # critic, claims, synthesis and audit: one process
     # critique before extract
     order = [c[1] for c in world.calls]
     assert world.critiques == 1 and order.index("extract") > max(i for i, c in enumerate(world.calls)

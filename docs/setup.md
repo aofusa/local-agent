@@ -13,7 +13,7 @@ LLM（llama.cpp）と ComfyUI は、どちらもセットアップがこのリ�
 | ディスク | 空き 70GB 以上（LLM 16.5GB + 再量子化版 13GB + ComfyUI と PyTorch 約 10GB + チェックポイント 7GB + 参照画像用モデル約 6GB + 検索モデル約 20GB） |
 
 確認済み構成: ROG Ally X（Ryzen AI Z2 Extreme / Radeon 890M / 共有メモリ 24GB）、Windows 11、
-llama.cpp（PrismML fork `prism-b10754`、Vulkan）、ComfyUI 0.38（`tools\comfyui`、PyTorch 2.9.1 ROCm 7.2）。
+llama.cpp（PrismML fork `prism-b12232`、Vulkan）、ComfyUI 0.38（`tools\comfyui`、PyTorch 2.9.1 ROCm 7.2）。
 
 ## 事前準備（人の手で行うこと）
 
@@ -173,7 +173,7 @@ Hugging Face のファイルは、ほかのモデルと同じく Hugging Face �
 | `setup-search-models.ps1` | 検索モデル 8 つ（約 20GB）を Hugging Face のキャッシュ経由で取得し（`hf download` で取得済みなら取得しない）、カタログの SHA-256 と照合する（中断しても再開できる）。`BONSAI_MODELS_DIR` を保存する | `tools\models` |
 | `probe-bonsai.ps1` | 各モデルを 1 回ずつ起動し、タスクごとに短いテストで検証する。起動時間・メモリ・生成速度・合否を記録する | `tools\bonsai\rank.json` |
 
-検索モデルは llama.cpp（`setup-llamacpp.ps1` と同じ build）で、検索のあいだだけ起動します。27B のルータには入れません（推論モデルとして選べる Bonsai 2 27B abliterated だけは、同じファイルをルータのプリセットの節にもします）。
+検索モデルは llama.cpp（`setup-llamacpp.ps1` と同じ build）で、検索のあいだだけ起動します。27B のルータには入れません（推論モデルとして選べる Bonsai 2.5 27B abliterated だけは、同じファイルをルータのプリセットの節にもします）。
 
 ## macOS（Apple silicon、v0.12.0）
 
@@ -183,7 +183,7 @@ Windows の `scripts\*.ps1` と同じ手順を `scripts/*.sh`（bash、`scripts/
 brew install git uv node huggingface-cli       # Homebrew（https://brew.sh）。cirka をビルドするなら Rust も
 scripts/setup.sh                                # すべて
 scripts/setup.sh --image-ids yiffinhell-vantablack \
-  --search-models qwen3-1.7b-heretic,bonsai-4b,bonsai-2-27b-abliterated --skip-refs   # ディスクが少ない Mac
+  --search-models qwen3-1.7b-heretic,bonsai-4b,bonsai-2.5-27b-abliterated --skip-refs   # ディスクが少ない Mac
 ```
 
 | スクリプト | 内容 |
@@ -198,7 +198,7 @@ scripts/setup.sh --image-ids yiffinhell-vantablack \
 | `setup-comfyui-refs.sh` | 参照画像用のノードとモデル（約 5GB） |
 | `setup-sandbox.sh` | docker CLI（Docker Desktop、Rancher Desktop の `~/.rd/bin/docker` など）が Linux のエンジンに届けば `python:3.12-slim` を取得 |
 
-置いていないモデル（チェックポイントは Civitai から手で入手）は、画面の一覧で使えないと表示されます。24GB の Mac では Qwen3.8 27B（IQ3_M 12.7GB）と SDXL は同時に載らないので、Windows と同じく順番に載せ替えます（ComfyUI の eject）。空きディスクが 20GB 程度の確認機では、推論とタグ生成に Bonsai 2 27B abliterated（5.9GB）、画像に yiffInHell VANTABLACK だけを入れました。
+置いていないモデル（チェックポイントは Civitai から手で入手）は、画面の一覧で使えないと表示されます。24GB の Mac では Qwen3.8 27B（IQ3_M 12.7GB）と SDXL は同時に載らないので、Windows と同じく順番に載せ替えます（ComfyUI の eject）。空きディスクが 20GB 程度の確認機（v0.12.0 確認時）では、推論とタグ生成に Bonsai 2 27B abliterated（5.9GB。新規導入なら `bonsai-2.5-27b-abliterated`、6.0GB）、画像に yiffInHell VANTABLACK だけを入れました。
 
 ## モデルの探し方（指定は不要）
 

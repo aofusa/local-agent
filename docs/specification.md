@@ -78,9 +78,9 @@ LAN に出すのは開発用の到達であり、LangSmith へのクラウドデ
 
 - タブはグラフの選択である。画像タブは graph `agent`（`image` は別名）、チャットタブは graph `chat`。チャットタブは画像を受け取らず、画像タブへ誘導する。
 - 検索の通信を開くのは LangGraph（オーケストレータ）だけである。llama-server にはプロキシを渡さない。モデルが出すツール呼び出しは、オーケストレータが URL の許可判定をしてから実行する。
-- 検索用のモデル（Bonsai 系と Qwen heretic 系）は、PrismML の llama.cpp fork（`BONSAI_LLAMA_SERVER`。27B のルータと同じ build）の個別の llama-server だけで動かす。27B のルータのプリセットにも ComfyUI にも入れない。常駐させず、使い終わったら PID を kill する。llama-server には起動ごとにランダムな `--api-key` を付ける。例外は、利用者が推論モデルとして選べる Ternary-Bonsai-2-27B abliterated（`config/host_models.json` の `bonsai-2-27b-abliterated`）で、これはルータのプリセットの節として載る（同じ GGUF を参照し、二重に置かない）。検索の代理リーダーとしては従来どおり個別の llama-server で動く。
+- 検索用のモデル（Bonsai 系と Qwen heretic 系）は、PrismML の llama.cpp fork（`BONSAI_LLAMA_SERVER`。27B のルータと同じ build）の個別の llama-server だけで動かす。27B のルータのプリセットにも ComfyUI にも入れない。常駐させず、使い終わったら PID を kill する。llama-server には起動ごとにランダムな `--api-key` を付ける。例外は、利用者が推論モデルとして選べる Ternary-Bonsai-2.5-27B abliterated（`config/host_models.json` の `bonsai-2.5-27b-abliterated`）で、これはルータのプリセットの節として載る（同じ GGUF を参照し、二重に置かない）。検索の代理リーダーとしては従来どおり個別の llama-server で動く。
 - 画像タブとチャットタブは `job_lock` で直列化する。チャットタブがロックを放すのは、検索用の llama-server がすべて消え、ルータの 27B を unload した後である。
-- ルータの 27B と reader が同時に載らないときは、計画のあとに 27B を unload する。批評と統合は Ternary-Bonsai-2-27B abliterated（PTQ1_0）が代理で行う。
+- ルータの 27B と reader が同時に載らないときは、計画のあとに 27B を unload する。批評と統合は Ternary-Bonsai-2.5-27B abliterated（PTQ1_0）が代理で行う。
 - モデルと役割の対応は `config/search_models.json`、実機の検証結果は `tools/bonsai/rank.json`（`scripts/probe-bonsai.ps1`、git 管理外）にある。
 - チャットグラフの kind は `CHAT` / `SEARCH` / `WRITE` / `CODE` / `TO_IMAGE_TAB` の 5 つ（設計は `docs/chat-deep-search-creative-sandbox.md`）。1 本の `chat` グラフの中で分岐し、グラフを増やさない。文章とコードを書くのはルータの 27B で、検索モデルと画像用プロンプトは使わない。`/docs`（ローカル文書）は v0.8.0 で削除した。行頭の `/docs` は特別扱いせず、ふつうの文として振り分ける。
 - モードは `configurable.mode` の `fast` / `think` / `auto`（UI の「速い / 思考 / 自動」。無指定は `fast`、`auto` はルールとルータの判定で片方を選ぶ）。変わるのは予算と思考トークンだけ: 検索は 1 ラウンド / 下位問いの充足判定で最大 4 ラウンド・12 ページ（時間の予算 `SEARCH_WALL_CLOCK_S` は既定で無し）、文章は一発 / アウトライン→本文→差分推敲、コードは生成のみ / 承認後に Docker で実行（最大 2 回）。思考トークンは回答本文に混ぜない。
@@ -96,7 +96,7 @@ LAN に出すのは開発用の到達であり、LangSmith へのクラウドデ
 | ルータ | Qwen3-1.7B-heretic | Qwen3.5-4B-heretic |
 | フィルタ | Bonsai-4B | Qwen3-1.7B-heretic、Qwen3-0.6B-heretic |
 | reader | Ternary-Bonsai-8B（最大 3 体） | Qwen3.5-4B-heretic、Bonsai-8B、Qwen3-1.7B-heretic |
-| 批評・統合 | Ternary-Bonsai-2-27B abliterated（PTQ1_0、代理リーダー） | Ternary-Bonsai-2-27B、Qwen3.5-4B-heretic、Ternary-Bonsai-8B |
+| 批評・統合 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、代理リーダー） | Ternary-Bonsai-2.5-27B、Qwen3.5-4B-heretic、Ternary-Bonsai-8B |
 
 Qwen3-0.6B-heretic は旧形式のルータの検証に落ちたため、フィルタの最後の予備に使う。v0.5.0 のルータ（`kind` を返す形式）の検証には合格したので、ルータの 3 番手にも入る（`tools/bonsai/rank.json`）。1-bit の Bonsai-8B は reader の予備にとどめる。
 

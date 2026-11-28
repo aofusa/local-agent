@@ -70,7 +70,7 @@ def test_an_endpoint_entry_cannot_also_name_a_local_gguf():
 
 def test_remote_availability_follows_the_servers_list(monkeypatch):
     catalog = mc.load_catalog()
-    local = ["qwen3.8-27b-abliterated", "bonsai-2-27b-abliterated"]
+    local = ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"]
     # Not asked (None): usable as far as the catalog goes.
     assert LLAMACPP not in mc.inference_unavailable(catalog, local)
     assert LLAMACPP not in mc.inference_unavailable(catalog, local, {LLAMACPP: ["a", "bonsai-2-27b-abliterated"]})

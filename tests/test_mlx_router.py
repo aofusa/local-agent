@@ -20,7 +20,7 @@ temp = 0.4
 repeat-penalty = 1.1
 sleep-idle-seconds = 300
 
-[bonsai-2-27b-abliterated]
+[bonsai-2.5-27b-abliterated]
 model = /m/bonsai.gguf
 ctx-size = 8192
 n-gpu-layers = 64
@@ -42,14 +42,14 @@ def sections(tmp_path):
 
 def test_preset_sections_and_engines(sections):
     assert [(s.id, s.engine) for s in sections] == [("qwen3.8-27b-abliterated", "mlx"),
-                                                    ("bonsai-2-27b-abliterated", "llamacpp")]
+                                                    ("bonsai-2.5-27b-abliterated", "llamacpp")]
     assert sections[0].thinking_default is False
 
 
 def test_llama_child_gets_the_section_as_options(sections):
     argv = mr.llama_args(sections[1], "llama-server", 18300, "key")
     assert argv[:9] == ["llama-server", "--host", "127.0.0.1", "--port", "18300", "--api-key", "key", "--alias",
-                        "bonsai-2-27b-abliterated"]
+                        "bonsai-2.5-27b-abliterated"]
     assert ["-m", "/m/bonsai.gguf"] == argv[9:11]
     assert "--jinja" in argv and ["--top-k", "20"] == argv[argv.index("--top-k"):argv.index("--top-k") + 2]
     assert "--sleep-idle-seconds" not in argv and "--engine" not in argv  # router-only keys
@@ -118,15 +118,15 @@ async def test_router_api_loads_one_model_at_a_time(sections, monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://r") as client:
         models = (await client.get("/v1/models")).json()["data"]
         assert {m["id"]: m["status"]["value"] for m in models} == {
-            "qwen3.8-27b-abliterated": "unloaded", "bonsai-2-27b-abliterated": "unloaded"}
+            "qwen3.8-27b-abliterated": "unloaded", "bonsai-2.5-27b-abliterated": "unloaded"}
         await client.post("/models/load", json={"model": "qwen3.8-27b-abliterated"})
         first = router.child
-        await client.post("/models/load", json={"model": "bonsai-2-27b-abliterated"})
-        assert spawned == ["qwen3.8-27b-abliterated", "bonsai-2-27b-abliterated"]
+        await client.post("/models/load", json={"model": "bonsai-2.5-27b-abliterated"})
+        assert spawned == ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"]
         assert not first.process.alive  # the previous model was stopped before the next one loaded
         status = {m["id"]: m["status"]["value"] for m in (await client.get("/models")).json()["data"]}
-        assert status["bonsai-2-27b-abliterated"] == "loaded"
-        await client.post("/models/unload", json={"model": "bonsai-2-27b-abliterated"})
+        assert status["bonsai-2.5-27b-abliterated"] == "loaded"
+        await client.post("/models/unload", json={"model": "bonsai-2.5-27b-abliterated"})
         assert router.child is None
         r = await client.post("/models/load", json={"model": "gpt"})
         assert r.status_code == 404
@@ -141,6 +141,6 @@ def test_mlx_request_gets_thinking_off_and_the_sections_sampling(sections):
     body, thinking = router.prepare(child, {"chat_template_kwargs": {"enable_thinking": True}})
     assert thinking is True
     llama = mr.Child(sections[1], FakeProcess(), 1)
-    body, _ = router.prepare(llama, {"model": "bonsai-2-27b-abliterated"})
+    body, _ = router.prepare(llama, {"model": "bonsai-2.5-27b-abliterated"})
     assert "chat_template_kwargs" not in body  # llama-server applies its own reasoning settings
     asyncio.run(asyncio.sleep(0))

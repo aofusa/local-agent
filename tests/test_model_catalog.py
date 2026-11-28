@@ -28,7 +28,7 @@ def _raw(**changes):
 
 def test_shipped_catalog_lists_the_requested_models():
     catalog = mc.load_catalog()
-    assert list(catalog.inference) == ["qwen3.8-27b-abliterated", "bonsai-2-27b-abliterated",
+    assert list(catalog.inference) == ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated",
                                        "mac-bonsai-2-27b-abliterated", "mac-bonsai-2-27b-openai"]
     assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:2]
     files = {m.ckpt for m in catalog.image.values()}
@@ -43,7 +43,7 @@ def test_shipped_catalog_lists_the_requested_models():
             assert model.lora_text == ["novabeast xl v1 rank64 pony.safetensors:1"]
         else:
             assert model.loras == ()
-    assert catalog.inference["bonsai-2-27b-abliterated"].thinking == "off"
+    assert catalog.inference["bonsai-2.5-27b-abliterated"].thinking == "off"
 
 
 def test_defaults_are_the_first_entries_or_the_env(monkeypatch):
@@ -74,7 +74,7 @@ def test_disabled_and_unavailable_ids(monkeypatch):
         mc.resolve_image("wulver", catalog)
     assert info.value.code == "model_unavailable"
     with pytest.raises(mc.ModelChoiceError, match="プリセット"):
-        mc.resolve_inference("bonsai-2-27b-abliterated", catalog,
+        mc.resolve_inference("bonsai-2.5-27b-abliterated", catalog,
                              mc.inference_unavailable(catalog, ["qwen3.8-27b-abliterated"]))
 
 
@@ -143,10 +143,10 @@ def test_inference_availability_falls_back_to_files(tmp_path, monkeypatch):
     catalog = mc.load_catalog()
     monkeypatch.setenv("BONSAI_MODELS_DIR", str(tmp_path))
     out = mc.inference_unavailable(catalog, None)
-    assert "bonsai-2-27b-abliterated" in out
-    (tmp_path / "Ternary-Bonsai-2-27B-PTQ1_0-abliterated.gguf").write_bytes(b"x")
-    assert "bonsai-2-27b-abliterated" not in mc.inference_unavailable(catalog, None)
-    assert mc.inference_unavailable(catalog, ["qwen3.8-27b-abliterated", "bonsai-2-27b-abliterated"]) == {}
+    assert "bonsai-2.5-27b-abliterated" in out
+    (tmp_path / "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf").write_bytes(b"x")
+    assert "bonsai-2.5-27b-abliterated" not in mc.inference_unavailable(catalog, None)
+    assert mc.inference_unavailable(catalog, ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"]) == {}
 
 
 def test_every_image_family_has_its_map():

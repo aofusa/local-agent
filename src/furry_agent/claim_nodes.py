@@ -1,6 +1,6 @@
 """Claim verification nodes of the chat tab (docs/claim-verification-design.md §5).
 
-    claim_extract  the leader (the critic's Ternary-Bonsai-2-27B process, kept alive) lists up to CLAIM_MAX
+    claim_extract  the leader (the critic's Ternary-Bonsai-2.5-27B process, kept alive) lists up to CLAIM_MAX
                    checkable claims from the question and the evidence cards
     claim_verify   the same process, second call: every claim against the cards only -> supported / partial /
                    contradicted / unsupported / opinion; the orchestrator's gate (claim_verify.gate) has the

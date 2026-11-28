@@ -5,7 +5,7 @@
 #   - an MLX build (config "mlx", downloaded by scripts/setup-mlx.sh into tools/models/mlx) runs on MLX — preferred
 #     on Apple silicon;
 #   - else its GGUF runs on llama-server (PrismML fork, Metal): the Qwen3.8 27B from tools/models/llm (or
-#     --source-model, or LM Studio's folder), the Bonsai 2 27B abliterated from scripts/setup-search-models.sh.
+#     --source-model, or LM Studio's folder), the Bonsai 2.5 27B abliterated from scripts/setup-search-models.sh.
 # A model with no file is left out and shown as unavailable (GET /models). The router's tag model (LLM_MODEL, the
 # one ComfyUI's workflow calls) is the first model that is there.
 #   scripts/setup-llm.sh

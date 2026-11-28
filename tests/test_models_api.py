@@ -63,9 +63,9 @@ async def test_lists_every_model_with_availability():
                                 "video": "wan22-i2v-a14b-q3"}
     inference = {m["id"]: m for m in body["inference"]}
     assert inference["qwen3.8-27b-abliterated"]["available"] is True
-    assert inference["bonsai-2-27b-abliterated"]["available"] is False
-    assert "プリセット" in inference["bonsai-2-27b-abliterated"]["reason"]
-    assert inference["bonsai-2-27b-abliterated"]["context"] == 8192
+    assert inference["bonsai-2.5-27b-abliterated"]["available"] is False
+    assert "プリセット" in inference["bonsai-2.5-27b-abliterated"]["reason"]
+    assert inference["bonsai-2.5-27b-abliterated"]["context"] == 8192
     image = {m["id"]: m for m in body["image"]}
     assert len(image) == 8
     assert image["yiffinhell-vantablack"]["available"] and image["rekemono"]["available"]
@@ -82,12 +82,12 @@ async def test_hosts_down_still_lists_everything(monkeypatch, tmp_path):
     status, body = await _get(Comfy(down=True), None)
     assert status == 200 and len(body["image"]) == 8
     assert all(m["available"] for m in body["image"])  # files are checked again when a run queues
-    assert {m["id"] for m in body["inference"] if not m["available"]} >= {"bonsai-2-27b-abliterated"}
+    assert {m["id"] for m in body["inference"] if not m["available"]} >= {"bonsai-2.5-27b-abliterated"}
 
 
 async def test_disabled_ids_are_listed_but_unavailable(monkeypatch):
     monkeypatch.setenv("HOST_MODELS_DISABLE", "wulver")
-    status, body = await _get(Comfy(INFO), ["qwen3.8-27b-abliterated", "bonsai-2-27b-abliterated"])
+    status, body = await _get(Comfy(INFO), ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"])
     wulver = next(m for m in body["image"] if m["id"] == "wulver")
     assert wulver["available"] is False and "HOST_MODELS_DISABLE" in wulver["reason"]
     assert all(m["available"] for m in body["inference"])

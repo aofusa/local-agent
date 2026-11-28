@@ -531,8 +531,8 @@ mod tests {
         let mut r = TurnRequest { mode: "fast".into(), messages: vec![], tools: vec![], max_tokens: 10, temperature: 0.2,
                                   inference_model: None };
         assert!(serde_json::to_value(&r).unwrap().get("inference_model").is_none());
-        r.inference_model = Some("bonsai-2-27b-abliterated".into());
-        assert_eq!(serde_json::to_value(&r).unwrap()["inference_model"], "bonsai-2-27b-abliterated");
+        r.inference_model = Some("bonsai-2.5-27b-abliterated".into());
+        assert_eq!(serde_json::to_value(&r).unwrap()["inference_model"], "bonsai-2.5-27b-abliterated");
     }
 
     #[test]

@@ -22,7 +22,7 @@ from furry_agent.search_client import TorSearchClient
 from furry_agent.tor_service import ensure_tor
 
 LEADER_LABEL = "Qwen3.8 27B abliterated（llama.cpp）"
-PROXY_LABEL = "Ternary-Bonsai-2-27B abliterated（代理、llama.cpp）"
+PROXY_LABEL = "Ternary-Bonsai-2.5-27B abliterated（代理、llama.cpp）"
 PORT_ROUTE, PORT_FILTER, PORT_LEADER = 7, 8, 9  # offsets from BONSAI_BASE_PORT; readers use 0..2
 # The proxy leader's llama-server context (_server: large models get at least this much).
 LEADER_CTX = env_int("BONSAI_LEADER_CTX", 8192, 1024, 262144)
@@ -85,7 +85,7 @@ async def _run_model(config, settings: ChatSettings, task: str, port: int,
 
 
 async def _leader(config, settings: ChatSettings, token: str, task: str) -> tuple[OpenAICompatClient, str]:
-    """The proxy leader (Ternary-Bonsai-2-27B abliterated): started once per run and kept for critique and
+    """The proxy leader (Ternary-Bonsai-2.5-27B abliterated): started once per run and kept for critique and
     synthesis, killed by _cleanup."""
     if token in _leaders and _leaders[token][0].alive:
         server, selection = _leaders[token]
