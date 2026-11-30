@@ -18,7 +18,7 @@
 | 思考モードの文章・コードがとても遅い | この端末の 27B は約 0.9 トークン/秒。長い文章は章立てにするか「速い」で送る |
 | 「LLM サーバ（llama.cpp）に接続できないか、時間切れです」 | ルータが起動していない。`.\scripts\start-llm.ps1`（`start-all.ps1` も起動する）。`doctor.ps1` の「LLM ルータ」を確認 |
 | 「… model name=qwen3.8-27b-abliterated failed to load」 | 27B を読めなかった（多くはメモリ不足）。ComfyUI を再起動して ROCm の常駐メモリを解放するか、`setup-llm.ps1 -GpuOffload 0.4` で GPU に置く層を減らしてルータを再起動。ルータのウィンドウのログに理由が出る |
-| `doctor.ps1` で「no orphan llama-server」が WARN | 検索中でなければ `Stop-Process -Name llama-server` |
+| `doctor.ps1` で「no orphan llama-server」が WARN | 検索中でなければ `.\scripts\stop-all.ps1`（`tools\llama-prism` に残った検索用 llama-server を止める） |
 | ブラウザに Deployment URL の入力画面が出る / 接続できない | `start-ui.ps1` を再実行（LAN IP が変わると再ビルド）。`open-firewall.ps1` を管理者で実行。ネットワークがプライベートか確認 |
 | 「生成できませんでした: ... failed to load」 | メモリ不足。他のアプリを閉じる、`setup-llm.ps1 -GpuOffload 0.4` に下げてルータを再起動、ComfyUI を再起動して常駐メモリを解放 |
 | 「… 秒間進捗がありません」「… 秒間応答がありませんでした」 | ComfyUI かルータが止まっている（メモリ不足が多い）。上と同じ対処。本当に長く無音になる処理なら `AGENT_IDLE_TIMEOUT_S` を増やす。画像は完了していれば `再取得 <prompt_id>` で受け取れる |

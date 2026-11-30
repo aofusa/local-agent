@@ -36,7 +36,7 @@ winget install Git.Git; winget install astral-sh.uv; winget install OpenJS.NodeJ
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 git clone https://github.com/aofusa/local-agent.git local-agent; cd local-agent
 .\scripts\setup.ps1 -OpenFirewall     # 初回は 1 時間ほど（何度実行しても安全）
-.\scripts\start-all.ps1               # 起動
+.\scripts\start-all.ps1               # 起動（止めるときは .\scripts\stop-all.ps1）
 .\scripts\doctor.ps1                  # 確認
 ```
 

@@ -65,7 +65,7 @@ prompts/system_claim_extract.txt, system_claim_verify.txt   主張の抽出と�
 tools/tor/torrc                       Tor の設定（SOCKS 127.0.0.1:9050 のみ）
 scripts/setup*.ps1                    セットアップ（scripts/lib/common.ps1 が共通処理）。setup-llm.ps1 が 27B とルータのプリセット、setup-comfyui.ps1 が tools/comfyui
 scripts/gguf_info.py                  GGUF のヘッダから層数を読む（setup-llm.ps1 が GPU に置く層を決める）
-scripts/start-*.ps1, doctor.ps1       起動と確認
+scripts/start-*.ps1, stop-all.ps1, doctor.ps1  起動、停止、確認
 scripts/open-firewall.ps1             ファイアウォール（管理者）
 scripts/build_workflows.py            workflows/（テンプレートとマップを含む）を prompts/ から生成
 scripts/convert_chroma_fp8.py         Chroma の BF16 拡散モデルを fp8 に変換（setup-comfyui-chroma.ps1 が呼ぶ）

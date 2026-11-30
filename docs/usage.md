@@ -6,6 +6,7 @@ README の「QuickStart」の補足です。起動の詳細、モデルの選択
 
 ```powershell
 .\scripts\start-all.ps1      # Tor（裏で）/ LLM ルータ / ComfyUI / LangGraph / agent-chat-ui を起動（起動済みのものは飛ばす）
+.\scripts\stop-all.ps1       # 上で開いたウィンドウと Tor を止める（止まっていても安全）
 .\scripts\doctor.ps1         # 設定と待受を確認（NG があれば終了コード 1。チャットタブの検索の項目は WARN 扱い）
 ```
 
@@ -33,7 +34,7 @@ CUI の cirka 向けの `POST /coder/turn` は LangGraph（`:2024`）と一緒�
 - ComfyUI は `--cache-none`（ノード出力をキャッシュしない）で起動します。ComfyUI 0.38 と IP-Adapter の組み合わせでは、
   キャッシュがあると同じプロセスでの 2 回目以降の生成が単色・ノイズの画像になりました（[troubleshooting.md › 調整の記録](troubleshooting.md#調整の記録参照画像)）。
 - モデルの事前ロードは不要です。各生成の最初にルータが 27B を読み込み（約 20 秒）、タグ生成後に unload します。チャットタブで使ったあとは、300 秒使われなければ sleep してメモリを返します。
-- 止めるときは各ウィンドウで Ctrl+C を押します（ウィンドウを閉じても止まります）。Tor は裏で動いているので `.\scripts\start-tor.ps1 -Stop` で止めます。
+- 止めるときは `.\scripts\stop-all.ps1` を実行します。`start-all.ps1` が開いた 4 つのウィンドウ（コマンド行にこのリポジトリの `start-ui.ps1` / `start-langgraph.ps1` / `start-comfyui.ps1` / `start-llm.ps1` がある PowerShell）を、子プロセスごと止めます。そのあと、`tools\llama-prism` に残った検索用 llama-server（待受中のルータとその直接の子は残す）と、Tor（`start-tor.ps1 -Stop`）を止めます。もう一度実行しても安全です。各ウィンドウで Ctrl+C を押しても止まります。`start-all.ps1` が「すでに待受中」として飛ばしたものと、自分の端末の前面で起動したプロセスは専用ウィンドウが無いので止まりません。
 
 ### macOS
 
