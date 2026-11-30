@@ -19,9 +19,9 @@
 
 ```json
 {
-  "id": "mac-bonsai-2-27b-abliterated",
-  "label": "Bonsai 2 27B abliterated（Mac の llama.cpp）",
-  "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18090/v1", "model": "bonsai-2-27b-abliterated"},
+  "id": "mac-bonsai-2.5-27b-abliterated",
+  "label": "Bonsai 2.5 27B abliterated（Mac の llama.cpp）",
+  "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18090/v1", "model": "bonsai-2.5-27b-abliterated"},
   "context": 8192,
   "thinking": "off",
   "vision": false
@@ -51,7 +51,7 @@
 
 - `chat_common.with_inference` が、選んだ項目が `endpoint` を持てば URL・モデル名・鍵・種類を実行の設定に入れ、`make_llm` がそのクライアントを作る（ローカルなら今までの `LlamaRouter`）。`coder_gate` も同じ関数を使う。
 - 実行の始めの確認（`check_router_model`）は、リモートなら接続先の `GET <url>/models` にモデル名があるかを見る。接続できないときは最初の呼び出しが理由を返す。
-- 検索: 計画をリモートのモデルが行ったときは、そのモデルを統合役に残す（`mode=resident`、`leader_remote`）。この端末のメモリを使わないので、reader を載せるための unload も代理リーダー（Ternary-Bonsai-2-27B）の起動もしない。フィルタと reader の選択では、リモートのモデルを「この端末に 27B が載っている」とは数えない。
+- 検索: 計画をリモートのモデルが行ったときは、そのモデルを統合役に残す（`mode=resident`、`leader_remote`）。この端末のメモリを使わないので、reader を載せるための unload も代理リーダー（Ternary-Bonsai-2.5-27B）の起動もしない。フィルタと reader の選択では、リモートのモデルを「この端末に 27B が載っている」とは数えない。
 - `job_lock` は今までどおり握る（同時に複数の生成を走らせない規則は、リモートのモデルでも変えない）。
 
 ### 2.4 `GET /models`
@@ -79,7 +79,7 @@
 ### 4.1 確認の構成
 
 - リモート: macOS の確認機（Apple M4、`192.168.11.53`）の `tools/llm/models.ini`（Ternary-Bonsai-2-27B abliterated の節）で、llama-server のルータを `--host 127.0.0.1 --port 8090` で起動した（作業開始時に Mac で動いていた local-agent は `scripts/stop-all.sh` で止めた）。
-- この端末からは SSH のポート転送（`ssh -L 127.0.0.1:18090:127.0.0.1:8090`）で届く。Mac の llama-server を LAN に開く（`--host 0.0.0.0`）操作は作業環境の安全確認で止められたため、相手のホストでもループバックのまま使い、転送もこの端末のループバックだけに開いた。同梱の 2 項目（`mac-bonsai-2-27b-abliterated` = `llamacpp`、`mac-bonsai-2-27b-openai` = `openai`）の URL はこの転送先（`http://127.0.0.1:18090/v1`）。Mac のサーバを LAN に開いたら URL を `http://192.168.11.53:8090/v1` に直すだけで使える。転送が無いあいだは一覧で「接続先に接続できません」と出る。
+- この端末からは SSH のポート転送（`ssh -L 127.0.0.1:18090:127.0.0.1:8090`）で届く。Mac の llama-server を LAN に開く（`--host 0.0.0.0`）操作は作業環境の安全確認で止められたため、相手のホストでもループバックのまま使い、転送もこの端末のループバックだけに開いた。同梱の 2 項目（`mac-bonsai-2-27b-abliterated` = `llamacpp`、`mac-bonsai-2-27b-openai` = `openai`。v0.14.2 で確認機を Bonsai 2.5 に替え、`mac-bonsai-2.5-27b-abliterated` / `mac-bonsai-2.5-27b-openai` になった）の URL はこの転送先（`http://127.0.0.1:18090/v1`）。Mac のサーバを LAN に開いたら URL を `http://192.168.11.53:8090/v1` に直すだけで使える。転送が無いあいだは一覧で「接続先に接続できません」と出る。
 - API キー: 認証の付いた接続も確かめるため、最初は Mac の llama-server を `--api-key` 付きで起動し、鍵なしの要求が 401 になること、鍵ありで一覧・補完が通ることを確かめた。カタログに鍵を書いてコミットしないよう、その後は鍵なしで起動し直した（Mac 側もループバックだけで待ち受ける）。
 
 確認の後（2026-10-07、利用者の指示）、Mac の llama-server と SSH のポート転送は止めた。同梱の 2 項目はそのため一覧で「接続先に接続できません」と出る（転送とサーバを起こせば、そのまま使える）。

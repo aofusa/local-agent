@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.14.2 — 確認機（Mac）の Bonsai 2.5 27B への更新
+
+- 確認機（macOS、Apple M4・24GB）の Bonsai 2 27B abliterated を、Windows と同じ `bonsai-2.5-27b-abliterated`（`AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`、PTQ1_0）と PrismML の llama.cpp `prism-b12232-f702476`（macOS arm64、Metal）に替えた（`docs/models.md`）。
+  - 選べるモデル `config/host_models.json`: 確認機のルータを指す同梱の 2 項目を `mac-bonsai-2.5-27b-abliterated`（`llamacpp`）と `mac-bonsai-2.5-27b-openai`（`openai`）に改め、接続先のモデル名を `bonsai-2.5-27b-abliterated` にした。
+  - Mac 専用の MLX 2-bit 版などの無検閲版は、標準の `mlx_lm.server` で読めない（独自ランタイムが要る）か独自ライセンスのため採らず、Windows と同じ GGUF を Metal で動かす。
+- 計測と確認（確認機、2026-11-30、`prism-b12232-f702476` Metal）:
+  - `bonsai_probe`: `bonsai-2.5-27b-abliterated` が計画・批評・統合に合格（起動 2.7 秒・5,873MB・9.9 tok/s）、`qwen3-1.7b-heretic` がルータ・フィルタ・reader に合格。
+  - ウォームアップ後の 3 回反復（Bonsai 2.5 → 2 の順）: decode 10.02 tok/s（Bonsai 2 は 9.77）、prefill 30.9 tok/s（同 30.9）、RSS 約 6.94GB（同 +47MB）、JSON・tool call の失敗 0/9。2 → 2.5 の順で測った 1 回目は、後から測った側が熱で遅くなり（Bonsai 2 の decode が 10.1 → 6.9 tok/s に下がった）比較に使えなかったため、順を入れ替えて測り直した。
+  - Mac 単体の E2E: `start-all.sh` と `doctor.sh`、LAN から `:2024`・`:3000` に届き `:8080`・`:8188`・`:9050` が届かないこと、`GET /models` の既定が `bonsai-2.5-27b-abliterated`、チャット（思考モードで「思考を表示しません」の注記）、Tor 検索（proxy モード。計画・統合が Bonsai 2.5、reader が Qwen3-1.7B、主張の突き合わせと後始末まで）、画像タブ（yiffInHell VANTABLACK。`split mode=json` → eject が unload を確かめてからチェックポイント → 235 秒で PNG）。
+  - Windows からのリモート確認（SSH のポート転送 `127.0.0.1:18090`）: 4 つの推論モデルがすべて使える状態になり、`mac-bonsai-2.5-27b-abliterated`（チャット、`remote: true`）と `mac-bonsai-2.5-27b-openai`（`/coder/turn` で `list_dir` の tool call）が Windows のルータを読み込まずに動いた。確認の後、Mac の llama-server と転送は止めた。
+  - pytest、cirka の `cargo test` 81 件と `cargo clippy`（Mac）が通る。Mac の pytest では、Bonsai と関係なく `test_think_stops_on_the_wall_clock` が落ちる（経過時間を 0.1 秒に丸めて上限と比べるため、速い端末では上限 0.001 秒に届かない）。
+
 ## v0.14.1 — Bonsai 2.5 27B への更新と PrismML llama.cpp b12232
 
 - この端末の Bonsai 2 27B を Bonsai 2.5 27B に更新した（`docs/models.md`）。

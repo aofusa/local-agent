@@ -198,7 +198,7 @@ scripts/setup.sh --image-ids yiffinhell-vantablack \
 | `setup-comfyui-refs.sh` | 参照画像用のノードとモデル（約 5GB） |
 | `setup-sandbox.sh` | docker CLI（Docker Desktop、Rancher Desktop の `~/.rd/bin/docker` など）が Linux のエンジンに届けば `python:3.12-slim` を取得 |
 
-置いていないモデル（チェックポイントは Civitai から手で入手）は、画面の一覧で使えないと表示されます。24GB の Mac では Qwen3.8 27B（IQ3_M 12.7GB）と SDXL は同時に載らないので、Windows と同じく順番に載せ替えます（ComfyUI の eject）。空きディスクが 20GB 程度の確認機（v0.12.0 確認時）では、推論とタグ生成に Bonsai 2 27B abliterated（5.9GB。新規導入なら `bonsai-2.5-27b-abliterated`、6.0GB）、画像に yiffInHell VANTABLACK だけを入れました。
+置いていないモデル（チェックポイントは Civitai から手で入手）は、画面の一覧で使えないと表示されます。24GB の Mac では Qwen3.8 27B（IQ3_M 12.7GB）と SDXL は同時に載らないので、Windows と同じく順番に載せ替えます（ComfyUI の eject）。空きディスクが 20GB 程度の確認機（v0.12.0 確認時）では、推論とタグ生成に Bonsai 2 27B abliterated（5.9GB。v0.14.2 で `bonsai-2.5-27b-abliterated`、6.0GB に更新）、画像に yiffInHell VANTABLACK だけを入れました。
 
 ## モデルの探し方（指定は不要）
 

@@ -40,7 +40,7 @@
 - サンプリングは Bonsai 2.5 配布元の思考なしの推奨（temperature 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0）を使う（v0.12.0 の Bonsai 2 では min-p 0.05）。1-bit / ternary の重みで約 6.0GB（メモリ約 6.8〜7.2GB）なので、すべての層（64 層）を GPU に置く。
 - ルータのプリセットにも節として入れる（検索の代理リーダーと同じファイルを参照し、二重に置かない）。
 - Bonsai 2.5 では tool calling とコーディングエージェント性能が大きく上がった（配布元評価: tool calling 平均 67.0→77.2、SWE-bench Verified 60.8→75.6）。検閲解除版は、Apache-2.0 で residual-projection 重み abliteration を行った `AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`（PTQ1_0）を選んだ（`dealignai` 版は外部エンドポイント提供を禁じる独自ライセンス、`Kujira` の CHiPS 版は PTQ1_0 無し・作者欠陥警告中のため採らなかった）。同じ `prism-b12232-f702476` での 3 回反復計測でも、48 層の線形 Attention の `ssm_alpha` / `ssm_beta` が F32 になったことで RSS が約 45MB 増える一方、decode 11.7 tok/s（Bonsai 2 abliterated は 11.4 tok/s）、prefill 30.1 tok/s（同 26.5 tok/s）と速くなった。
-- macOS の確認機では空きディスクが少なく Qwen が入らないため、Bonsai が推論・タグ生成の両方を担った。Bonsai はタグの JSON を正しく返し（`split mode=json`）、検索の計画・統合と cirka の作業も完了した。
+- macOS の確認機では空きディスクが少なく Qwen が入らないため、Bonsai が推論・タグ生成の両方を担った。Bonsai はタグの JSON を正しく返し（`split mode=json`）、検索の計画・統合と cirka の作業も完了した。v0.14.2 で確認機も Bonsai 2.5 27B abliterated（同じ GGUF、`prism-b12232-f702476` Metal）に替えた。Apple M4 での 3 回反復計測は decode 10.02 tok/s（Bonsai 2 は 9.77 tok/s）、prefill 30.9 tok/s（同じ）、RSS 約 6.94GB（+47MB）で、ほぼ同じ速さのまま tool calling の改善を受け取れる。タグの JSON（`split mode=json`）、検索の代理リーダー、`/coder/turn` の tool call も確かめた。
 
 ### macOS と MLX（v0.12.0）
 
@@ -80,7 +80,7 @@
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
-- macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
+- macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合。v0.14.2 から Bonsai 2.5 27B abliterated）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
 
 ## 画像モデル
 
