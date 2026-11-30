@@ -46,7 +46,7 @@
 
 - 利用者の「可能なら MLX を優先」に従い、MLX 版があるモデルは MLX で動かす仕組み（`furry_agent.mlx_router`）を入れた。
 - Qwen3.8 27B abliterated の MLX 4bit 版（14.1GB）は一覧に載せたが、確認機の空きディスク（約 20GB）には GGUF 版（12.7GB）とも入らなかった。
-- Bonsai 2 / 2.5 27B の MLX 2-bit 版（`prism_hadamard_qwen35`）は標準の `mlx_lm.server` では読めず同梱の独自ランタイムが要るため、Mac でも Bonsai は llama.cpp（Metal）で動かす。
+- Bonsai 2.5 27B の MLX 2-bit 版（`prism_hadamard_qwen35`。公式 `prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit`、無検閲版 `barozp/Ternary-Bonsai-2.5-27B-Uncensored-MLX-2bit`（AtomicChat と同じ abliteration）と `3hs4n` の Heretic v2.1 / ARA 版、いずれも Apache-2.0・約 8.6GB）は、mlx-lm 0.32.0 から標準の `mlx_lm.server` で読める（それ以前は同梱の独自ローダが要った）。確認機（M4）で barozp 版を `mlx_router` と同じく思考なしで測ると、JSON・tool call は 0/9 で失敗しないが、decode は冷えた状態 7.3 tok/s（llama.cpp の GGUF は 10.0）、温まった状態 6.4〜7.3 tok/s（同 6.0〜8.0）、RSS 約 7.8GB（同 6.9GB）で、速さの利点が無くメモリとディスクが多い。このため Mac でも Bonsai は llama.cpp（Metal）で動かす。
 - MLX の経路は小さな MLX モデル（Qwen3-0.6B 4bit）で確かめた。
 
 ## 検索モデル（チャットタブ）
@@ -141,7 +141,7 @@ SDXL + ControlNet + IP-Adapter + エンコーダは GPU の予算（空き約 6.
 | Chroma の BF16 を読み込み時に fp8 へ落とす / Chroma の GGUF | 前者は 24GB 機で ComfyUI が落ちた。後者は ComfyUI-GGUF が要り、ワークフローが対応していない |
 | Flux 用の ControlNet / IP-Adapter（Chroma、Anima、Krea 2 の参照画像） | これらのモデルで動作を確かめていないため、元画像 1 枚の img2img だけに対応する |
 | Qwen3-0.6B-heretic を旧形式のルータに使う | 検索の要否の判定に落ちた |
-| Bonsai の MLX 版、Qwen の MLX 版（確認機の Mac） | Bonsai の MLX 版（`prism_hadamard_qwen35`）は標準の `mlx_lm.server` では読めず独自ローダが要る。Qwen の MLX 版はディスクに入らない |
+| Bonsai の MLX 版、Qwen の MLX 版（確認機の Mac） | Bonsai の MLX 版（`prism_hadamard_qwen35`）は mlx-lm 0.32 以降で読めるが、確認機では llama.cpp（Metal）より速くならずメモリとディスクが多い（v0.14.2 の計測）。Qwen の MLX 版はディスクに入らない |
 | 画像タブ・チャットタブでの動画の生成、テキストだけからの動画 | 対象外（AGENTS.md）。動画は動画タブの「画像 1 枚から動画」だけ |
 | Wan 2.2 TI2V-5B | 720p 専用で公式の 4 ステップ蒸留が無い。A14B がこの端末で動いたため、予備のまま |
 | LTX 2.3（22B）、MiniMax H3 | この端末の GPU とメモリに載らない（LTX は Q4 の GGUF でも 12GB を超える）。ライセンスも独自 |
