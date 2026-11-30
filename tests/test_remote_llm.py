@@ -15,7 +15,7 @@ from furry_agent.llm_client import LlamaRouter, RemoteLLM, remote_error
 from test_model_catalog import RAW
 
 URL = "http://127.0.0.1:18090/v1"
-LLAMACPP, OPENAI = "mac-bonsai-2-27b-abliterated", "mac-bonsai-2-27b-openai"
+LLAMACPP, OPENAI = "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +42,7 @@ def test_shipped_remote_entries_are_written_in_the_catalog():
     catalog = mc.load_catalog()
     remote = catalog.inference[LLAMACPP]
     assert remote.remote and remote.endpoint.kind == "llamacpp" and remote.gguf == {}
-    assert remote.endpoint.resolved() == (URL, "bonsai-2-27b-abliterated", "")
+    assert remote.endpoint.resolved() == (URL, "bonsai-2.5-27b-abliterated", "")
     assert catalog.inference[OPENAI].endpoint.kind == "openai"
     assert not catalog.inference["qwen3.8-27b-abliterated"].remote
     assert _keyed_catalog().inference["x-remote"].endpoint.resolved() == ("https://llm.example/v1", "gpt-x", "sk-test")
@@ -73,9 +73,9 @@ def test_remote_availability_follows_the_servers_list(monkeypatch):
     local = ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"]
     # Not asked (None): usable as far as the catalog goes.
     assert LLAMACPP not in mc.inference_unavailable(catalog, local)
-    assert LLAMACPP not in mc.inference_unavailable(catalog, local, {LLAMACPP: ["a", "bonsai-2-27b-abliterated"]})
+    assert LLAMACPP not in mc.inference_unavailable(catalog, local, {LLAMACPP: ["a", "bonsai-2.5-27b-abliterated"]})
     out = mc.inference_unavailable(catalog, local, {LLAMACPP: ["qwen"]})
-    assert "bonsai-2-27b-abliterated" in out[LLAMACPP]
+    assert "bonsai-2.5-27b-abliterated" in out[LLAMACPP]
     out = mc.inference_unavailable(catalog, local, {LLAMACPP: "接続先に接続できません"})
     assert out[LLAMACPP] == "接続先に接続できません"
     monkeypatch.setenv("HOST_MODELS_DISABLE", LLAMACPP)
@@ -122,11 +122,11 @@ async def test_check_router_model_asks_the_remote_list(monkeypatch):
     async def listed(self, timeout_s=5.0):
         return ["other"]
     monkeypatch.setattr(RemoteLLM, "model_ids", listed)
-    with pytest.raises(mc.ModelChoiceError, match="bonsai-2-27b-abliterated"):
+    with pytest.raises(mc.ModelChoiceError, match="bonsai-2.5-27b-abliterated"):
         await check_router_model(None, settings)
 
     async def ok(self, timeout_s=5.0):
-        return ["bonsai-2-27b-abliterated"]
+        return ["bonsai-2.5-27b-abliterated"]
     monkeypatch.setattr(RemoteLLM, "model_ids", ok)
     await check_router_model(None, settings)
 
@@ -145,7 +145,7 @@ class Recorder:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "bonsai-2-27b-abliterated"}]})
+            return httpx.Response(200, json={"data": [{"id": "bonsai-2.5-27b-abliterated"}]})
         body = _sse({"choices": [{"delta": {"content": "こんにちは"}}]},
                     {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"completion_tokens": 3}})
         return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
@@ -163,7 +163,7 @@ async def test_remote_chat_sends_the_key_and_only_llamacpp_fields(kind, kwargs):
     body = json.loads(request.content)
     assert ("chat_template_kwargs" in body) is kwargs
     assert body["response_format"]["json_schema"]["strict"] is kwargs
-    assert await client.model_ids() == ["bonsai-2-27b-abliterated"]
+    assert await client.model_ids() == ["bonsai-2.5-27b-abliterated"]
     assert str(recorder.requests[-1].url) == URL + "/models"
     assert await client.reachable()
 
@@ -200,7 +200,7 @@ async def test_coder_turn_streams_from_the_remote_model():
     request = recorder.requests[0]
     assert str(request.url) == URL + "/chat/completions"
     body = json.loads(request.content)
-    assert body["model"] == "bonsai-2-27b-abliterated" and "chat_template_kwargs" in body
+    assert body["model"] == "bonsai-2.5-27b-abliterated" and "chat_template_kwargs" in body
 
 
 async def test_coder_turn_to_an_openai_service_sends_its_key_and_no_template_kwargs():
@@ -244,10 +244,10 @@ async def _models(monkeypatch, remote_answer):
 
 
 async def test_models_lists_a_reachable_remote_as_available(monkeypatch):
-    inference = await _models(monkeypatch, ["bonsai-2-27b-abliterated"])
+    inference = await _models(monkeypatch, ["bonsai-2.5-27b-abliterated"])
     remote = inference[LLAMACPP]
     assert remote["available"] is True
-    assert remote["remote"] == {"kind": "llamacpp", "host": "127.0.0.1:18090", "model": "bonsai-2-27b-abliterated"}
+    assert remote["remote"] == {"kind": "llamacpp", "host": "127.0.0.1:18090", "model": "bonsai-2.5-27b-abliterated"}
     assert inference[OPENAI]["remote"]["kind"] == "openai"
     assert "remote" not in inference["qwen3.8-27b-abliterated"]
 
@@ -257,7 +257,7 @@ async def test_models_never_shows_an_api_key(monkeypatch, tmp_path):
     path.write_text(json.dumps(_with_endpoint({"kind": "openai", "url": "https://llm.example/v1", "model": "gpt-x",
                                                "api_key": "sk-secret"})), encoding="utf-8")
     monkeypatch.setenv("HOST_MODELS_PATH", str(path))
-    inference = await _models(monkeypatch, ["gpt-x", "bonsai-2-27b-abliterated"])
+    inference = await _models(monkeypatch, ["gpt-x", "bonsai-2.5-27b-abliterated"])
     assert inference["x-remote"]["available"] is True and "sk-secret" not in json.dumps(inference)
 
 
@@ -268,4 +268,4 @@ async def test_models_gives_the_reason_a_remote_cannot_be_used(monkeypatch):
     inference = await _models(monkeypatch, httpx.ConnectError("x"))
     assert inference[LLAMACPP]["reason"] == "接続先に接続できません"
     inference = await _models(monkeypatch, ["other-model"])
-    assert "bonsai-2-27b-abliterated" in inference[LLAMACPP]["reason"]
+    assert "bonsai-2.5-27b-abliterated" in inference[LLAMACPP]["reason"]
