@@ -266,7 +266,7 @@ def apply_verdicts(claims: list[dict], verdicts: Verdicts | None, evidence: list
             merged.update({"status": (v.status or "").strip().lower(),
                            "evidence_ids": [e for e in v.evidence_ids if e in by_id][:6],
                            "contradict_ids": [e for e in v.contradict_ids if e in by_id][:6],
-                           "quote": (v.quote or "")[:400], "note": (v.note or "")[:NOTE_CHARS]})
+                           "quote": (v.quote or "")[:800], "note": (v.note or "")[:NOTE_CHARS]})
         else:
             merged["note"] = "判定が返らなかった"
         status, reason = gate(merged, by_id)

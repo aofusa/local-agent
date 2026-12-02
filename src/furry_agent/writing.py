@@ -14,9 +14,9 @@ from pydantic import BaseModel, Field
 
 from furry_agent.config import env_int
 
-TAIL_CHARS = env_int("WRITE_TAIL_CHARS", 1200, 100)  # the 27B runs with a 4096-token window on this machine
-MAX_EDITS = env_int("WRITE_MAX_EDITS", 8, 1, 200)
-RESEARCH_CHARS = env_int("WRITE_RESEARCH_CHARS", 1500, 100)  # search results handed to the writer
+TAIL_CHARS = env_int("WRITE_TAIL_CHARS", 4000, 100)  # draft tail sent when continuing (32768-token window)
+MAX_EDITS = env_int("WRITE_MAX_EDITS", 16, 1, 200)
+RESEARCH_CHARS = env_int("WRITE_RESEARCH_CHARS", 6000, 100)  # search results handed to the writer
 _JA = re.compile(r"[぀-ヿ一-鿿]")
 
 

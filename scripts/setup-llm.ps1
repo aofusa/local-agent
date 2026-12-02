@@ -31,7 +31,7 @@ param(
     [ValidateSet("IQ3_M", "IQ3_S", "IQ3_XXS", "Q3_K_M", "IQ4_XS", "none", "")]
     [string]$Quant = "",              # default: config\llm_model.json (IQ3_M)
     [double]$GpuOffload = -1,         # share of the layers on the GPU; default: config\llm_model.json (0.45)
-    [int]$ContextLength = 0,          # default: config\llm_model.json (4096)
+    [int]$ContextLength = 0,          # default: config\llm_model.json (32768)
     [int]$Port = 0,                   # default: config\llm_model.json (8080)
     [switch]$SkipHashCheck
 )

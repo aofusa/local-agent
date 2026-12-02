@@ -238,14 +238,17 @@ async def test_turn_without_a_model_keeps_the_router_default(monkeypatch):
 
 
 async def test_turn_uses_the_models_context(monkeypatch):
-    # Bonsai's 8192-token window lets a prompt through that the 27B's 4096 refuses.
+    # Bonsai's 32768-token window lets a prompt through that a 4096-token window refuses, and still refuses overflow.
     monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
-    long = [{"role": "user", "content": "あ" * 5000}]
+    long = [{"role": "user", "content": "あ" * 10000}]
     status, raw = await _post(_app(LM()), {"messages": long})
     assert ("error", "context_overflow") in [(e, d.get("code")) for e, d in _events(raw)]
     lm = LM(_chunks({"content": "ok"}))
     status, raw = await _post(_app(lm), {"messages": long, "inference_model": "bonsai-2.5-27b-abliterated"})
     assert [e for e, _ in _events(raw)][-1] == "done"
+    too_big = [{"role": "user", "content": "あ" * 33000}]
+    status, raw = await _post(_app(LM()), {"messages": too_big, "inference_model": "bonsai-2.5-27b-abliterated"})
+    assert ("error", "context_overflow") in [(e, d.get("code")) for e, d in _events(raw)]
 
 
 @pytest.mark.parametrize("value, code", [("qwen", "unknown_model"), ("nothere", "unknown_model"), (5, "bad_request")])
@@ -270,4 +273,4 @@ async def test_health_reports_the_defaults(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://host") as client:
         body = (await client.get("/coder/health")).json()
     assert body["inference_default"] == "bonsai-2.5-27b-abliterated" and body["image_default"] == "wulver"
-    assert body["model"] == "bonsai-2.5-27b-abliterated" and body["context"] == 8192
+    assert body["model"] == "bonsai-2.5-27b-abliterated" and body["context"] == 32768

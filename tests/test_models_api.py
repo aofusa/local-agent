@@ -63,9 +63,12 @@ async def test_lists_every_model_with_availability():
                                 "video": "wan22-i2v-a14b-q3"}
     inference = {m["id"]: m for m in body["inference"]}
     assert inference["qwen3.8-27b-abliterated"]["available"] is True
+    assert inference["qwen3.8-27b-abliterated"]["context"] == 32768
     assert inference["bonsai-2.5-27b-abliterated"]["available"] is False
     assert "プリセット" in inference["bonsai-2.5-27b-abliterated"]["reason"]
-    assert inference["bonsai-2.5-27b-abliterated"]["context"] == 8192
+    assert inference["bonsai-2.5-27b-abliterated"]["context"] == 32768
+    assert inference["mac-bonsai-2.5-27b-abliterated"]["context"] == 32768
+    assert inference["mac-bonsai-2.5-27b-openai"]["context"] == 32768
     image = {m["id"]: m for m in body["image"]}
     assert len(image) == 8
     assert image["yiffinhell-vantablack"]["available"] and image["rekemono"]["available"]

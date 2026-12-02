@@ -42,7 +42,7 @@ MEMORY = "2g"
 CPUS = "2"
 PIDS_LIMIT = 256
 TMPFS = "/tmp:rw,size=64m"
-TAIL_BYTES = env_int("SANDBOX_TAIL_BYTES", 8192, 256)  # output kept of a run
+TAIL_BYTES = env_int("SANDBOX_TAIL_BYTES", 16384, 256)  # output kept of a run
 WORKDIR = "/work"
 MAX_FILES = env_int("SANDBOX_MAX_FILES", 20, 1, 1000)
 MAX_FILE_BYTES = env_int("SANDBOX_MAX_FILE_BYTES", 200_000, 1000)

@@ -130,8 +130,8 @@ class ChatSettings:
     llm_remote_kind: str = ""
     llm_api_key: str = ""
     llm_thinking: bool = True
-    # Context window of the router's 27B (scripts/setup-llm.ps1 loads it with 4096: more does not fit).
-    llm_ctx: int = 4096
+    # Context window of the router's 27B (scripts/setup-llm.ps1 writes ctx-size from config/host_models.json).
+    llm_ctx: int = 32768
     # No response for this long ends a model call or a wait (AGENT_IDLE_TIMEOUT_S, 20 minutes). Model calls stream,
     # so every token counts as a response; a call that keeps producing tokens is never cut off.
     idle_timeout_s: float = IDLE_TIMEOUT_DEFAULT_S
@@ -157,7 +157,7 @@ class ChatSettings:
     search_wall_clock_s: float = 0.0
     hits_per_intent: int = 4
     # Thinking tokens added to max_tokens in think mode.
-    think_tokens: int = 3072
+    think_tokens: int = 8192
     # Code sandbox (§5): docker CLI, the uid:gid inside the container, where runs are kept, how long a run waits
     # for the image tab to finish.
     docker_exe: str = "docker"
@@ -173,7 +173,7 @@ class ChatSettings:
     llama_server: str = ""
     models_dir: Path = REPO_ROOT / "tools" / "models"
     model_override: str = ""
-    ctx: int = 4096
+    ctx: int = 8192
     reserve_mb: int = 3072
     rank_path: Path = REPO_ROOT / "tools" / "bonsai" / "rank.json"
     catalog_path: Path = REPO_ROOT / "config" / "search_models.json"
@@ -184,7 +184,7 @@ class ChatSettings:
     # Claim verification (docs/claim-verification-design.md §5.7): extract -> verify -> synthesize -> audit.
     claim_verify: bool = True
     claim_max: int = 12
-    claim_quote_chars: int = 400
+    claim_quote_chars: int = 800
     # Optional budget of the whole claim check (0 = no limit; its model calls use the idle timeout).
     claim_timeout_s: float = 0.0
     claim_fail_open: bool = False
@@ -223,7 +223,7 @@ class ChatSettings:
         return cls(
             llm_url=os.environ.get("LLM_URL", "").strip() or "http://127.0.0.1:8080/v1",
             llm_model=os.environ.get("LLM_MODEL", "").strip(),
-            llm_ctx=_int("LLM_CONTEXT", 4096, 1024, 262144),
+            llm_ctx=_int("LLM_CONTEXT", 32768, 1024, 262144),
             idle_timeout_s=idle_timeout_from_env(),
             history_turns=_int("CHAT_HISTORY_TURNS", 12, 1, 100),
             tor_socks_url=socks,
@@ -241,7 +241,7 @@ class ChatSettings:
             search_max_pages=_int("SEARCH_MAX_PAGES", 12, 1, 500),
             search_wall_clock_s=_float("SEARCH_WALL_CLOCK_S", 0.0),
             hits_per_intent=_int("SEARCH_HITS_PER_INTENT", 4, 1, 30),
-            think_tokens=_int("CHAT_THINK_TOKENS", 3072, 0, 16384),
+            think_tokens=_int("CHAT_THINK_TOKENS", 8192, 0, 32768),
             docker_exe=os.environ.get("SANDBOX_DOCKER", "").strip() or "docker",
             sandbox_user=os.environ.get("SANDBOX_USER", "").strip() or "10001:10001",
             code_dir=_path("SANDBOX_CODE_DIR", REPO_ROOT / "artifacts" / "code"),
@@ -256,7 +256,7 @@ class ChatSettings:
             llama_server=os.environ.get("BONSAI_LLAMA_SERVER", "").strip(),
             models_dir=_path("BONSAI_MODELS_DIR", REPO_ROOT / "tools" / "models"),
             model_override=os.environ.get("BONSAI_MODEL", "").strip(),
-            ctx=_int("BONSAI_CTX", 4096, 1024, 32768),
+            ctx=_int("BONSAI_CTX", 8192, 1024, 32768),
             reserve_mb=_int("BONSAI_RESERVE_MB", 3072, 0),
             rank_path=_path("BONSAI_RANK", REPO_ROOT / "tools" / "bonsai" / "rank.json"),
             base_port=_int("BONSAI_BASE_PORT", 18181, 1024, 65000),
@@ -264,7 +264,7 @@ class ChatSettings:
             comfyui_url=os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188"),
             claim_verify=os.environ.get("CLAIM_VERIFY", "1").strip() != "0",
             claim_max=_int("CLAIM_MAX", 12, 1, 200),
-            claim_quote_chars=_int("CLAIM_QUOTE_CHARS", 400, 80, 20000),
+            claim_quote_chars=_int("CLAIM_QUOTE_CHARS", 800, 80, 20000),
             claim_timeout_s=_float("CLAIM_TIMEOUT_S", 0.0),
             claim_fail_open=os.environ.get("CLAIM_VERIFY_FAIL_OPEN", "0").strip() == "1",
             controller_max_steps=_int("CONTROLLER_MAX_STEPS", 3, 1, 50),

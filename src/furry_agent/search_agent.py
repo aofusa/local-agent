@@ -241,10 +241,10 @@ def _terms(text: str) -> set[str]:
     return words | grams
 
 
-def focus_text(text: str, query: str, limit: int = 1200) -> str:
+def focus_text(text: str, query: str, limit: int = 2400) -> str:
     """The lines of a page that share the most terms with the question, in page order, within ``limit``.
 
-    Grok's readers look only for what answers the question; a 4k-context reader on this machine cannot take
+    Grok's readers look only for what answers the question; an 8k-context reader on this machine cannot take
     whole pages either, so the orchestrator cuts the page down before the model sees it.
     """
     lines = [line.strip() for line in re.split(r"\n|(?<=[。．!?！？])\s*", text or "") if line.strip()]

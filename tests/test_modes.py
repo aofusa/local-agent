@@ -89,7 +89,7 @@ async def test_router_thinking_uses_chat_template_kwargs_and_separates_the_thoug
     assert body["chat_template_kwargs"]["enable_thinking"] is False and result.content == "答え" and result.reasoning == "x"
 
 
-# --- fitting the LLM router's 4096-token window ----------------------------------------------------------------------
+# --- fitting the LLM router's context window -------------------------------------------------------------------------
 
 
 class _Recorder:
@@ -126,7 +126,7 @@ async def test_ask_turns_thinking_off_when_the_window_is_too_small_and_trims_his
     from furry_agent.chat_common import _ask, prompt_tokens
     from furry_agent.config import ChatSettings
 
-    settings = ChatSettings()
+    settings = ChatSettings(llm_ctx=4096)
     llm = _Recorder(("答え", ""))
     history = [{"role": "user" if i % 2 == 0 else "assistant", "content": "長い" * 600} for i in range(6)]
     messages = [{"role": "system", "content": "s"}, *history, {"role": "user", "content": "最後の質問"}]
@@ -188,6 +188,10 @@ async def test_think_chat_budget_is_the_context_window_not_time():
     lm = LlamaRouter("http://127.0.0.1:9/v1", transport=httpx.MockTransport(handler))
     reply, thoughts = await _ask(_state("think"), ChatSettings(), lm, [{"role": "user", "content": "q"}], base=1536,
                                  answer_min=512, temperature=0.6, stage="回答")
-    # No time cap any more (idle timeout): the reply may use what the 4096-token window leaves.
-    assert sent[0]["chat_template_kwargs"] == {"enable_thinking": True} and sent[0]["max_tokens"] == 4040
+    # No time cap any more (idle timeout): 32k leaves room for base + think_tokens (1536 + 8192 = 9728).
+    assert sent[0]["chat_template_kwargs"] == {"enable_thinking": True} and sent[0]["max_tokens"] == 9728
     assert thoughts == [{"stage": "回答", "text": "12=2^2*3"}]
+    # A 4096-token window still caps max_tokens to what the window leaves.
+    await _ask(_state("think"), ChatSettings(llm_ctx=4096), lm, [{"role": "user", "content": "q"}], base=1536,
+               answer_min=512, temperature=0.6, stage="回答")
+    assert sent[1]["max_tokens"] == 4040

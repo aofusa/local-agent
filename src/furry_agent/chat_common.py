@@ -34,10 +34,10 @@ log = logging.getLogger("furry_agent.chat")
 
 RESET = "__reset__"
 RENEW_EVERY_S = env_float("JOB_LOCK_RENEW_S", 60.0, 1.0)
-HISTORY_CHARS = env_int("CHAT_HISTORY_CHARS", 4000, 100)  # one earlier turn sent back to the model
+HISTORY_CHARS = env_int("CHAT_HISTORY_CHARS", 12000, 100)  # one earlier turn sent back to the model
 # The least room left for thinking before think mode turns it on (the rest of max_tokens is shared with the
 # answer; when the thoughts use everything, _ask answers again without thinking).
-THINK_RESERVE = env_int("CHAT_THINK_RESERVE", 256, 0)
+THINK_RESERVE = env_int("CHAT_THINK_RESERVE", 512, 0)
 _ledgers: dict[str, Ledger] = {}
 _leaders: dict[str, tuple[LlamaServer, Selection]] = {}
 
@@ -323,7 +323,7 @@ def _usage(reply) -> str:
 
 def _thought(stage: str, reply) -> list[dict]:
     text = (getattr(reply, "reasoning", "") or "").strip()
-    return [{"stage": stage, "text": text[-12000:]}] if text else []
+    return [{"stage": stage, "text": text[-24000:]}] if text else []
 
 
 def _fail(state: ChatState, exc: Exception | str, stage: str | None = None, trace: dict | None = None) -> dict:
@@ -465,8 +465,8 @@ async def _ask(state: ChatState, settings: ChatSettings, client, messages: list[
                context: int | None = None) -> tuple[Any, list[dict]]:
     """One free-text model call that fits the model's context window.
 
-    The router loads the 27B with LLM_CONTEXT tokens (4096 from scripts/setup-llm.ps1: more does not fit
-    this machine's memory), and thinking tokens count against max_tokens. Thinking is used only in think mode
+    The router loads the 27B with LLM_CONTEXT tokens (32768 from scripts/setup-llm.ps1 / config/host_models.json),
+    and thinking tokens count against max_tokens. Thinking is used only in think mode
     and only when the window still leaves ``answer_min`` tokens plus a thinking budget; when the thoughts used
     everything and no answer came, the call is made once more without thinking (the thoughts are kept).
     """
