@@ -142,6 +142,7 @@ impl App {
         match stop {
             StopReason::Completed => {}
             StopReason::MaxTurns => self.ui.styled(&format!("  ⚠ 最大ターン数（{}）で止めました。続けるなら指示してください", self.agent.max_turns), "warn"),
+            StopReason::LoopDetected(why) => self.ui.styled(&format!("  ⚠ 反復ループを検知して止めました（{why}）。方針を指示してください"), "warn"),
             StopReason::Interrupted => self.ui.styled("  ⎿  中断しました", "warn"),
             StopReason::PermissionDenied => self.ui.styled("  ⎿  依頼を止めました", "warn"),
             StopReason::HostError(e) => self.ui.styled(&format!("  ✗ ホストのエラーで止まりました: {e}"), "err"),

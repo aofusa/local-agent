@@ -96,9 +96,15 @@ pub fn shell_argv(kind: ShellKind, command: &str) -> (String, Vec<String>) {
 pub fn command_env() -> Vec<(&'static str, &'static str)> {
     let unset = |name: &str| std::env::var_os(name).is_none_or(|v| v.is_empty());
     let mut env = Vec::new();
+    if unset("NO_COLOR") {
+        env.push(("NO_COLOR", "1"));
+    }
     if cfg!(windows) {
         if unset("PYTHONIOENCODING") {
             env.push(("PYTHONIOENCODING", "utf-8"));
+        }
+        if unset("PYTHONUTF8") {
+            env.push(("PYTHONUTF8", "1"));
         }
     } else if unset("LC_ALL") && unset("LC_CTYPE") && unset("LANG") {
         env.push(("LC_CTYPE", if cfg!(target_os = "macos") { "UTF-8" } else { "C.UTF-8" }));
@@ -205,14 +211,20 @@ mod tests {
     #[test]
     fn command_env_asks_for_utf8_without_overriding_the_user() {
         let env = command_env();
+        if std::env::var_os("NO_COLOR").is_none() {
+            assert!(env.contains(&("NO_COLOR", "1")));
+        }
         if cfg!(windows) {
             if std::env::var_os("PYTHONIOENCODING").is_none() {
                 assert!(env.contains(&("PYTHONIOENCODING", "utf-8")));
             }
+            if std::env::var_os("PYTHONUTF8").is_none() {
+                assert!(env.contains(&("PYTHONUTF8", "1")));
+            }
         } else {
-            assert!(env.iter().all(|(k, _)| *k == "LC_CTYPE"));
+            assert!(env.iter().all(|(k, _)| *k == "LC_CTYPE" || *k == "NO_COLOR"));
             if std::env::var_os("LANG").is_some() || std::env::var_os("LC_ALL").is_some() {
-                assert!(env.is_empty());
+                assert!(env.iter().all(|(k, _)| *k == "NO_COLOR"));
             }
         }
     }

@@ -40,7 +40,10 @@ pub fn plan(ctx: &ToolCtx, args: &Value) -> Planned {
 fn utf8_command(shell: ShellKind, command: &str) -> String {
     match shell {
         ShellKind::Pwsh | ShellKind::Powershell => {
-            format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; {command}")
+            format!(
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; \
+                 if ($PSStyle) {{ $PSStyle.OutputRendering = 'PlainText' }}; {command}"
+            )
         }
         ShellKind::Cmd => format!("chcp 65001 >nul & {command}"),
         _ => command.to_string(),
@@ -91,6 +94,27 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, activity: Arc
     (kept, dropped)
 }
 
+/// Short PowerShell hints when a model accidentally sends POSIX shell idioms on Windows.
+fn shell_hint(shell: ShellKind, stdout: &str, stderr: &str) -> Option<&'static str> {
+    if !matches!(shell, ShellKind::Pwsh | ShellKind::Powershell) {
+        return None;
+    }
+    let combined = format!("{stdout}\n{stderr}");
+    if combined.contains("\\dev\\null") || combined.contains("/dev/null") {
+        return Some("ヒント: 現在のシェルは PowerShell です。/dev/null ではなく $null（例: 2>$null）を使ってください。");
+    }
+    if combined.contains("'head'") || combined.contains("'tail'") {
+        return Some("ヒント: 現在のシェルは PowerShell です。head/tail は無いため Select-Object -First / -Last や read_file を使ってください。");
+    }
+    if combined.contains("Write-Output:") && combined.contains("InputObject") {
+        return Some("ヒント: PowerShell の echo は Write-Output の別名です。引数なしの echo はエラーになるため省略するか \"\" を渡してください。");
+    }
+    if combined.contains("Get-ChildItem:") && combined.contains("'la'") {
+        return Some("ヒント: PowerShell では ls -la は使えません。Get-ChildItem または list_dir を使ってください。");
+    }
+    None
+}
+
 pub async fn run(ctx: &ToolCtx, command: &str, cwd: &Path, timeout_s: u64, ui: &mut dyn Frontend) -> ToolOutput {
     let shell = resolve_shell(ctx.config.shell);
     let (program, argv) = shell_argv(shell, &utf8_command(shell, command));
@@ -136,8 +160,26 @@ pub async fn run(ctx: &ToolCtx, command: &str, cwd: &Path, timeout_s: u64, ui: &
             }
         }
     };
-    let (stdout, out_dropped) = out_task.await.unwrap_or_default();
-    let (stderr, err_dropped) = err_task.await.unwrap_or_default();
+    // A detached background child may still hold stdout/stderr handles open after the shell exits;
+    // bound the post-exit drain so bash never hangs indefinitely.
+    let mut out_handle = out_task;
+    let mut err_handle = err_task;
+    let (stdout, out_dropped, out_leaked) = match tokio::time::timeout(Duration::from_secs(2), &mut out_handle).await {
+        Ok(Ok((b, d))) => (b, d, false),
+        Ok(Err(_)) => (Vec::new(), 0, false),
+        Err(_) => {
+            out_handle.abort();
+            (Vec::new(), 0, true)
+        }
+    };
+    let (stderr, err_dropped, err_leaked) = match tokio::time::timeout(Duration::from_secs(2), &mut err_handle).await {
+        Ok(Ok((b, d))) => (b, d, false),
+        Ok(Err(_)) => (Vec::new(), 0, false),
+        Err(_) => {
+            err_handle.abort();
+            (Vec::new(), 0, true)
+        }
+    };
     let seconds = started.elapsed().as_secs_f32();
     let code = status.and_then(|s| s.code());
     let mut text = match (stopped, code) {
@@ -146,8 +188,8 @@ pub async fn run(ctx: &ToolCtx, command: &str, cwd: &Path, timeout_s: u64, ui: &
         (None, Some(c)) => format!("終了コード {c}（{seconds:.1} 秒）\n"),
         (None, None) => format!("シグナルで終了しました（{seconds:.1} 秒）\n"),
     };
-    let stdout = decode_output(&stdout);
-    let stderr = decode_output(&stderr);
+    let stdout = crate::tui::strip_ansi(&decode_output(&stdout));
+    let stderr = crate::tui::strip_ansi(&decode_output(&stderr));
     if !stdout.trim().is_empty() {
         text.push_str(&format!("--- stdout ---\n{}\n", stdout.trim_end()));
     }
@@ -157,7 +199,16 @@ pub async fn run(ctx: &ToolCtx, command: &str, cwd: &Path, timeout_s: u64, ui: &
     if out_dropped + err_dropped > 0 {
         text.push_str(&format!("（出力の上限 64 KiB を超えた {} バイトを捨てました）\n", out_dropped + err_dropped));
     }
-    ToolOutput { content: text.trim_end().to_string(), ok: stopped.is_none() && code == Some(0) }
+    if out_leaked || err_leaked {
+        text.push_str("（バックグラウンド子プロセスが出力パイプを保持していたため読み取りを打ち切りました。サーバ検証は単一コマンド内で起動・検証・停止まで完結させてください）\n");
+    }
+    let ok = stopped.is_none() && code == Some(0);
+    if !ok {
+        if let Some(hint) = shell_hint(shell, &stdout, &stderr) {
+            text.push_str(&format!("（{hint}）\n"));
+        }
+    }
+    ToolOutput { content: text.trim_end().to_string(), ok }
 }
 
 #[cfg(test)]
@@ -250,6 +301,28 @@ mod tests {
         let out = run(&c, sleep, &dir, 1, &mut NullUi).await;
         assert!(!out.ok && out.content.contains("時間切れ") && out.content.contains("出力がなかった"));
         assert!(started.elapsed() < Duration::from_secs(15));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn powershell_hints_cover_common_posix_mistakes() {
+        assert!(shell_hint(ShellKind::Pwsh, "", "Could not find a part of the path 'C:\\dev\\null'.").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "", "用語 'head' は認識されません").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "", "Write-Output: 必須パラメーターが不足: InputObject").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "", "Get-ChildItem: パラメーター名 'la'").is_some());
+        assert!(shell_hint(ShellKind::Bash, "", "Could not find /dev/null").is_none());
+    }
+
+    #[tokio::test]
+    async fn python_open_reads_utf8_without_encoding_arg_and_output_has_no_ansi() {
+        let python = ["python", "python3"].into_iter().find(|p| crate::platform::which(p).is_some());
+        let Some(python) = python else { return };
+        let (c, dir) = ctx();
+        std::fs::write(dir.join("utf8.txt"), "日本語テスト 🦊\n").unwrap();
+        let out = run(&c, &format!("{python} -c \"print(open('utf8.txt').read())\""), &dir, 60, &mut NullUi).await;
+        assert!(out.ok, "{}", out.content);
+        assert!(out.content.contains("日本語テスト 🦊"), "{}", out.content);
+        assert!(!out.content.contains("\x1b["), "{}", out.content);
         std::fs::remove_dir_all(dir).ok();
     }
 }

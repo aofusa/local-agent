@@ -46,6 +46,7 @@ impl Brain for HostBrain {
 pub enum StopReason {
     Completed,
     MaxTurns,
+    LoopDetected(String),
     Interrupted,
     PermissionDenied,
     HostError(String),
@@ -57,6 +58,7 @@ impl StopReason {
         match self {
             StopReason::Completed => "completed".into(),
             StopReason::MaxTurns => "max_turns".into(),
+            StopReason::LoopDetected(w) => format!("loop_detected: {w}"),
             StopReason::Interrupted => "interrupted".into(),
             StopReason::PermissionDenied => "permission_denied".into(),
             StopReason::HostError(e) => format!("host_error: {e}"),
@@ -79,10 +81,20 @@ pub struct Agent<B: Brain> {
     pub env_snapshot: String,
     pub session: Option<Session>,
     pub cancel: Arc<AtomicBool>,
-    failures: HashMap<(String, String), u32>,
+    failures: HashMap<(String, String, u32), u32>,
+    /// Incremented whenever a file edit/write succeeds so re-running tests or reads after edits is never flagged as a loop.
+    edit_epoch: u32,
+    /// Recent normalized calls (name, canonical_args, edit_epoch) in the current request for repeat/cycle detection.
+    recent_calls: Vec<(String, String, u32)>,
+    /// Consecutive failures of the same tool name within the same edit_epoch: (tool_name, count).
+    tool_fail_streak: (String, u32),
+    /// Consecutive turns where every tool call was blocked by the loop guard.
+    blocked_turn_streak: u32,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
+const RECENT_CALL_WINDOW: usize = 16;
+const MAX_BLOCKED_TURNS: u32 = 3;
 
 impl<B: Brain> Agent<B> {
     pub fn new(brain: B, tools: ToolCtx, permission: Permission, mode: Mode, max_turns: u32, context_window: u32) -> Agent<B> {
@@ -100,6 +112,10 @@ impl<B: Brain> Agent<B> {
             session: None,
             cancel,
             failures: HashMap::new(),
+            edit_epoch: 0,
+            recent_calls: Vec::new(),
+            tool_fail_streak: (String::new(), 0),
+            blocked_turn_streak: 0,
         };
         agent.set_context_window(context_window);
         agent
@@ -137,10 +153,16 @@ impl<B: Brain> Agent<B> {
             system.push_str("\n\n# Environment\n");
             system.push_str(&self.env_snapshot);
         }
-        system.push_str(&context::todos_text(&self.tools.todos));
         let fixed = context::tokens(&system) + tools_tokens + self.reply_tokens() as usize + 96;
         let budget = ((window.saturating_sub(fixed)) as f32 * shrink) as usize;
         let (history, fit) = context::fit_history(&self.history, budget.max(200));
+        // Only append the task list to messages[0] when history does not already carry a todo_write result
+        // (e.g. after /resume, /compact, or dropped turns). Keeping messages[0] immutable across normal turns
+        // preserves llama.cpp's KV prefix cache.
+        let has_todo_in_history = history.iter().any(|m| m.tool_calls.iter().any(|c| c.name == "todo_write"));
+        if !self.tools.todos.is_empty() && (!has_todo_in_history || fit.dropped > 0) {
+            system.push_str(&context::todos_text(&self.tools.todos));
+        }
         let mut messages = vec![Msg::system(system)];
         messages.extend(history);
         let request = TurnRequest {
@@ -157,6 +179,10 @@ impl<B: Brain> Agent<B> {
     /// One user request: turns until the model answers without tools, or a stop condition.
     pub async fn run(&mut self, text: &str, ui: &mut dyn Frontend) -> StopReason {
         self.cancel.store(false, Ordering::SeqCst);
+        self.recent_calls.clear();
+        self.failures.clear();
+        self.tool_fail_streak = (String::new(), 0);
+        self.blocked_turn_streak = 0;
         self.push(Msg::user(text));
         let mut turns = 0u32;
         let reason = loop {
@@ -215,6 +241,7 @@ impl<B: Brain> Agent<B> {
     /// skipped ones) so the next turn sees a consistent history.
     async fn run_calls(&mut self, calls: &[ToolCall], ui: &mut dyn Frontend) -> Option<StopReason> {
         let mut stop: Option<StopReason> = None;
+        let mut blocked_in_turn = 0usize;
         for call in calls {
             if stop.is_some() || self.cancel.load(Ordering::SeqCst) {
                 let why = if stop == Some(StopReason::PermissionDenied) { "利用者が依頼を止めたため" } else { "中断のため" };
@@ -224,6 +251,15 @@ impl<B: Brain> Agent<B> {
             }
             let summary = tools::summary(call);
             ui.event(UiEvent::ToolStart { name: call.name.clone(), summary: summary.clone() });
+            if let Some(reason) = self.loop_block_reason(call) {
+                blocked_in_turn += 1;
+                let out = ToolOutput::err(format!(
+                    "{reason}。この呼び出しは再実行せず、失敗原因の切り分け・別のコマンドや引数・コード修正・または利用者への確認に切り替えてください"
+                ));
+                ui.event(UiEvent::ToolEnd { name: call.name.clone(), ok: false, content: out.content.clone() });
+                self.push(Msg::tool(&call.id, out.content));
+                continue;
+            }
             let planned = tools::plan(&self.tools, call);
             let change = match &planned {
                 Planned::FileChange { rel, diff, .. } => Some((rel.clone(), diff.clone())),
@@ -244,9 +280,19 @@ impl<B: Brain> Agent<B> {
                     out
                 }
             };
-            let out = self.note_repeat(call, out);
+            let out = self.record_and_note(call, out);
             ui.event(UiEvent::ToolEnd { name: call.name.clone(), ok: out.ok, content: out.content.clone() });
             self.push(Msg::tool(&call.id, out.content));
+        }
+        if blocked_in_turn == calls.len() && !calls.is_empty() {
+            self.blocked_turn_streak += 1;
+            if self.blocked_turn_streak >= MAX_BLOCKED_TURNS && stop.is_none() {
+                stop = Some(StopReason::LoopDetected(
+                    "同じ呼び出し（または反復サイクル）が連続してブロックされました".into(),
+                ));
+            }
+        } else {
+            self.blocked_turn_streak = 0;
         }
         if self.cancel.load(Ordering::SeqCst) && stop.is_none() {
             stop = Some(StopReason::Interrupted);
@@ -293,16 +339,78 @@ impl<B: Brain> Agent<B> {
         }
     }
 
-    /// The same call failing twice is pointed out to the model (design §4.1).
-    fn note_repeat(&mut self, call: &ToolCall, mut out: ToolOutput) -> ToolOutput {
-        if out.ok {
+    fn call_key(&self, call: &ToolCall) -> (String, String, u32) {
+        let canonical = serde_json::from_str::<serde_json::Value>(call.arguments.trim())
+            .ok()
+            .and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| call.arguments.trim().to_string());
+        (call.name.clone(), canonical, self.edit_epoch)
+    }
+
+    /// Block an identical call on its 3rd attempt (or 3rd repetition of a 2-3 call cycle) within the same edit_epoch.
+    fn loop_block_reason(&self, call: &ToolCall) -> Option<&'static str> {
+        if call.name == "todo_write" || call.name == "ask_user" {
+            return None;
+        }
+        let key = self.call_key(call);
+        let prior_same = self.recent_calls.iter().filter(|k| **k == key).count();
+        if prior_same >= 2 {
+            return Some("同じ呼び出しが 3 回以上繰り返されたため実行をブロックしました");
+        }
+        // Detect 2-step or 3-step periodic cycles repeating for the 3rd time in the same edit_epoch:
+        // e.g. [A, B, A, B] + A  or  [A, B, C, A, B, C] + A
+        for period in [2usize, 3usize] {
+            let need = period * 2;
+            if self.recent_calls.len() >= need {
+                let tail = &self.recent_calls[self.recent_calls.len() - need..];
+                if tail[..period] == tail[period..] && tail[0] == key {
+                    return Some("同じツール呼び出しのサイクルが繰り返されたため実行をブロックしました");
+                }
+            }
+        }
+        None
+    }
+
+    /// Record a completed call and warn on repeated failures, repeated identical calls, or failing streaks (design §4.1).
+    fn record_and_note(&mut self, call: &ToolCall, mut out: ToolOutput) -> ToolOutput {
+        let is_edit = matches!(call.name.as_str(), "edit_file" | "write_file");
+        let key = self.call_key(call);
+        let prior_same = self.recent_calls.iter().filter(|k| **k == key).count();
+        self.recent_calls.push(key.clone());
+        if self.recent_calls.len() > RECENT_CALL_WINDOW {
+            self.recent_calls.remove(0);
+        }
+        if is_edit && out.ok {
+            self.edit_epoch = self.edit_epoch.saturating_add(1);
+            self.tool_fail_streak = (String::new(), 0);
             return out;
         }
-        let key = (call.name.clone(), call.arguments.trim().to_string());
+        if out.ok {
+            self.tool_fail_streak = (String::new(), 0);
+            if prior_same >= 1 && !matches!(call.name.as_str(), "todo_write" | "ask_user") {
+                out.content.push_str(
+                    "\n（ファイル変更なしに同じ呼び出しを繰り返しています。取得済みの結果を使って実装・検証など次の手順に進んでください。同じ呼び出しをもう一度送ると自動ブロックされます）",
+                );
+            }
+            return out;
+        }
         let n = self.failures.entry(key).or_insert(0);
         *n += 1;
         if *n >= 2 {
-            out.content.push_str("\n（同じ呼び出しが 2 回失敗しました。方針を変えるか ask_user で利用者に聞いてください）");
+            out.content.push_str(
+                "\n（同じ呼び出しが 2 回失敗しました。方針を変えるか ask_user で利用者に聞いてください。同じ呼び出しをもう一度送ると自動ブロックされます）",
+            );
+        }
+        if self.tool_fail_streak.0 == call.name {
+            self.tool_fail_streak.1 += 1;
+        } else {
+            self.tool_fail_streak = (call.name.clone(), 1);
+        }
+        if self.tool_fail_streak.1 >= 3 && *n < 2 {
+            out.content.push_str(&format!(
+                "\n（{} が連続 {} 回失敗しています。引数の微修正を繰り返さず、前提（シェル構文・ポート競合・プロセス生存・エラー文）を根本から確認してください）",
+                call.name, self.tool_fail_streak.1
+            ));
         }
         out
     }
@@ -556,7 +664,9 @@ mod tests {
 
     #[tokio::test]
     async fn zero_max_turns_is_unlimited_and_completes_past_old_limit() {
-        let mut replies: Vec<_> = (0..45).map(|i| tools_reply(vec![call(&i.to_string(), "list_dir", "{}")])).collect();
+        let mut replies: Vec<_> = (0..45)
+            .map(|i| tools_reply(vec![call(&i.to_string(), "grep", &format!(r#"{{"pattern":"p{i}"}}"#))]))
+            .collect();
         replies.push(text_reply("45 ターン完了"));
         let (mut a, dir) = agent(replies, Permission::Default);
         a.max_turns = 0;
@@ -604,24 +714,76 @@ mod tests {
     #[tokio::test]
     async fn repeated_failure_is_pointed_out() {
         let bad = || tools_reply(vec![call("x", "read_file", r#"{"path":"missing.rs"}"#)]);
-        let (mut a, dir) = agent(vec![bad(), bad(), text_reply("諦めます")], Permission::Default);
+        let (mut a, dir) = agent(vec![bad(), bad(), bad(), text_reply("諦めます")], Permission::Default);
         let mut ui = ScriptedUi::default();
         a.run("x", &mut ui).await;
         let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
         assert!(!tools[0].content.contains("2 回失敗") && tools[1].content.contains("2 回失敗"));
+        assert!(tools[2].content.contains("ブロック"));
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
-    async fn todos_go_into_the_next_prompt() {
+    async fn repeated_success_is_warned_then_blocked_and_stops_on_persistent_loop() {
+        let same = || tools_reply(vec![call("x", "list_dir", "{}")]);
+        let (mut a, dir) = agent(vec![same(), same(), same(), same(), same(), text_reply("never")], Permission::Default);
+        a.max_turns = 0;
+        let mut ui = ScriptedUi::default();
+        let stop = a.run("x", &mut ui).await;
+        assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
+        assert!(tools[1].content.contains("同じ呼び出しを繰り返しています"));
+        assert!(tools[2].content.contains("ブロック"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn edit_epoch_resets_repeat_guard_for_retesting() {
+        let (mut a, dir) = agent(vec![
+            tools_reply(vec![call("1", "read_file", r#"{"path":"src/lib.rs"}"#)]),
+            tools_reply(vec![call("2", "edit_file", r#"{"path":"src/lib.rs","old":"a - b","new":"a + b"}"#)]),
+            tools_reply(vec![call("3", "read_file", r#"{"path":"src/lib.rs"}"#)]),
+            tools_reply(vec![call("4", "edit_file", r#"{"path":"src/lib.rs","old":"a + b","new":"a * b"}"#)]),
+            tools_reply(vec![call("5", "read_file", r#"{"path":"src/lib.rs"}"#)]),
+            text_reply("ok"),
+        ], Permission::Auto);
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("edit and re-read", &mut ui).await, StopReason::Completed);
+        let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
+        assert!(tools.iter().all(|t| !t.content.contains("ブロック")));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn cycle_loop_is_blocked() {
+        let a_call = || tools_reply(vec![call("a", "list_dir", r#"{"path":"."}"#)]);
+        let b_call = || tools_reply(vec![call("b", "list_dir", r#"{"path":"src"}"#)]);
+        let (mut a, dir) = agent(vec![a_call(), b_call(), a_call(), b_call(), a_call(), text_reply("broke")], Permission::Default);
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("cycle", &mut ui).await, StopReason::Completed);
+        let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
+        assert!(tools[4].content.contains("ブロック"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn todos_stay_in_history_without_mutating_system_prompt_and_reinject_after_compact() {
         let (mut a, dir) = agent(vec![
             tools_reply(vec![call("1", "todo_write", r#"{"todos":[{"content":"調べる","status":"in_progress"},{"content":"直す","status":"pending"}]}"#)]),
             text_reply("ok"),
+            text_reply("要約"),
+            text_reply("done"),
         ], Permission::Default);
         let mut ui = ScriptedUi::default();
         a.run("x", &mut ui).await;
-        assert!(a.brain.requests[1].messages[0].content.contains("[>] 調べる"));
+        // System prompt stays prefix-identical across turns (preserves KV cache); task list is in the tool message.
+        assert_eq!(a.brain.requests[0].messages[0].content, a.brain.requests[1].messages[0].content);
+        assert!(a.brain.requests[1].messages.iter().any(|m| m.role == "tool" && m.content.contains("[>] 調べる")));
         assert!(ui.events.iter().any(|e| matches!(e, UiEvent::Todos(t) if t.len() == 2)));
+        // After compaction, history no longer holds todo_write, so the system prompt carries the active task list.
+        a.compact(&mut ui).await.unwrap();
+        a.run("続き", &mut ui).await;
+        assert!(a.brain.requests.last().unwrap().messages[0].content.contains("[>] 調べる"));
         std::fs::remove_dir_all(dir).ok();
     }
 

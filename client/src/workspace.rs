@@ -22,7 +22,7 @@ pub enum PathError {
 impl std::fmt::Display for PathError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PathError::Outside(p) => write!(f, "ワークスペースの外は扱いません: {p}"),
+            PathError::Outside(p) => write!(f, "ワークスペースの外は扱いません: {p}（このツールでは再試行しても読めません）"),
             PathError::Secret(p) => write!(f, "秘密ファイルは読みません（必要なら利用者に聞いてください）: {p}"),
             PathError::Invalid(p) => write!(f, "パスを読めません: {p}"),
         }
