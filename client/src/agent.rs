@@ -185,11 +185,12 @@ impl<B: Brain> Agent<B> {
             mode: self.mode.as_str().into(),
             messages,
             tools,
-            max_tokens: self.reply_tokens(),
+            max_tokens: if self.blocked_turn_streak > 0 { self.reply_tokens().min(1024) } else { self.reply_tokens() },
             temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
-            // Apply a temporary span-wide repeat penalty only on recovery turns right after a loop block (0 KV-cache cost).
-            repeat_penalty: (self.blocked_turn_streak > 0).then_some(1.15),
+            // Apply a mild temporary span-wide repeat penalty only on recovery turns right after a loop block (0 KV-cache cost;
+            // kept at 1.10 so stacking with a model's preset presence_penalty does not cause prose degeneration).
+            repeat_penalty: (self.blocked_turn_streak > 0).then_some(1.10),
             repeat_last_n: (self.blocked_turn_streak > 0).then_some(512),
         };
         (request, fit)
@@ -225,6 +226,11 @@ impl<B: Brain> Agent<B> {
             let calls = reply.tool_calls.clone();
             self.push(Msg::assistant(reply.text.clone(), calls.clone()));
             if calls.is_empty() {
+                if self.blocked_turn_streak > 0 && reply.finish_reason == "length" {
+                    break StopReason::LoopDetected(
+                        "ブロック後の回復ターンが出力上限（length）で打ち切られました".into(),
+                    );
+                }
                 break StopReason::Completed;
             }
             if let Some(stop) = self.run_calls(&calls, ui).await {
@@ -1008,8 +1014,9 @@ mod tests {
         assert!(tools[2].content.contains("ブロック"));
         assert_eq!(a.brain.requests[0].tools, a.brain.requests[3].tools);
         assert!(a.brain.requests[0].repeat_penalty.is_none());
-        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.15));
+        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.10));
         assert_eq!(a.brain.requests[3].repeat_last_n, Some(512));
+        assert!(a.brain.requests[3].max_tokens <= 1024);
         assert!(a.history.iter().any(|m| m.role == "user" && m.content.contains("反復のためブロック")));
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1189,10 +1196,21 @@ mod tests {
         let mut ui = ScriptedUi::default();
         let stop = a.run("x", &mut ui).await;
         assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
-        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.15));
-        assert_eq!(a.brain.requests[4].repeat_penalty, Some(1.15));
+        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.10));
+        assert_eq!(a.brain.requests[4].repeat_penalty, Some(1.10));
         let redirects = a.history.iter().filter(|m| m.role == "user" && m.content.contains("反復のためブロック")).count();
         assert_eq!(redirects, 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn length_truncated_recovery_turn_stops_as_loop_detected() {
+        let bad = || tools_reply(vec![call("x", "read_file", r#"{"path":"missing.rs"}"#)]);
+        let degenerate = Ok(TurnReply { text: "word ".repeat(500), finish_reason: "length".into(), ..Default::default() });
+        let (mut a, dir) = agent(vec![bad(), bad(), bad(), degenerate], Permission::Default);
+        let mut ui = ScriptedUi::default();
+        let stop = a.run("x", &mut ui).await;
+        assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
         std::fs::remove_dir_all(dir).ok();
     }
 

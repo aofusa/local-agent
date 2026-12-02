@@ -42,7 +42,8 @@ and verify by running it.\n\
 {shell_rule}\n\
 - Each bash call runs in its own process; background jobs (`&`, `Start-Job`) die when the command exits. To verify a \
 server or daemon, run ONE self-contained command or test script that picks a free port (avoid 8080/2024/8188/3000), \
-starts the server as a subprocess, sends real requests checking every required endpoint (matching registered HTTP methods, status, headers, body), \
+starts the server as a subprocess (redirect server logs to a file or DEVNULL, never an unread PIPE), sends real requests \
+checking every required endpoint (matching registered HTTP methods, printing status/body on errors), \
 and terminates the server cleanly in a finally block.\n\
 - Verify all changes with actual command output before finishing.{approval_note}\n\
 - Run test/verification commands directly WITHOUT piping through Select-String/Select-Object, because PowerShell pipes hide tracebacks and mask non-zero exit codes.\n\
