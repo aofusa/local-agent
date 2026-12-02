@@ -94,7 +94,7 @@ pub struct Agent<B: Brain> {
     web_search_queries: Vec<(String, u32)>,
     /// Consecutive web_search calls without any local tool call in between.
     web_search_streak: u32,
-    /// Digit-normalized bash command skeletons (skeleton, edit_epoch) to catch endless pagination/inspection loops.
+    /// Normalized bash command skeletons (skeleton, edit_epoch) to catch endless pagination/inspection loops.
     recent_bash_skeletons: Vec<(String, u32)>,
     /// Consecutive tool calls in edit_epoch == 0 before any file has been written/edited.
     pre_edit_calls: u32,
@@ -276,7 +276,7 @@ impl<B: Brain> Agent<B> {
             if let Some(reason) = self.loop_block_reason(call) {
                 blocked_in_turn += 1;
                 let out = ToolOutput::err(format!(
-                    "{reason}。この呼び出しは再実行せず、失敗原因の切り分け・別のコマンドや引数・コード修正・または利用者への確認に切り替えてください"
+                    "{reason}。この呼び出しは再実行せず、別の行動（既知の情報で write_file / edit_file で実装・修正する、パイプを外してエラー全文を確認する、または利用者へ確認する）に切り替えてください"
                 ));
                 ui.event(UiEvent::ToolEnd { name: call.name.clone(), ok: false, content: out.content.clone() });
                 self.push(Msg::tool(&call.id, out.content));
@@ -398,8 +398,26 @@ impl<B: Brain> Agent<B> {
                     .iter()
                     .filter(|(s, ep)| *ep == self.edit_epoch && *s == skel)
                     .count();
-                if same_skel >= 3 {
-                    return Some("同じパターンの調査コマンドが 4 回以上繰り返されたためブロックしました（既知の情報を使って実装または別手法へ進んでください）");
+                if same_skel >= 2 {
+                    return Some(if self.edit_epoch == 0 {
+                        "同じパターンの調査コマンドが 3 回以上繰り返されたためブロックしました（追加の調査をやめ、既知の情報で write_file / edit_file による実装へ進んでください）"
+                    } else {
+                        "同じパターンのコマンドが 3 回以上繰り返されたためブロックしました（パイプを外してエラー全文を確認するか、コードを修正してから再実行してください）"
+                    });
+                }
+                if skel.len() >= 24 {
+                    let similar_skel = self
+                        .recent_bash_skeletons
+                        .iter()
+                        .filter(|(s, ep)| *ep == self.edit_epoch && s.len() >= 24 && query_jaccard(s, &skel) >= 0.72)
+                        .count();
+                    if similar_skel >= 3 {
+                        return Some(if self.edit_epoch == 0 {
+                            "類似した調査コマンドが 4 回以上繰り返されたためブロックしました（追加の調査をやめ、既知の情報で write_file / edit_file による実装へ進んでください）"
+                        } else {
+                            "類似したコマンドが 4 回以上繰り返されたためブロックしました（別の検証方法またはコード修正に切り替えてください）"
+                        });
+                    }
                 }
             }
         }
@@ -458,14 +476,22 @@ impl<B: Brain> Agent<B> {
                     .iter()
                     .filter(|(s, ep)| *ep == self.edit_epoch && *s == skel)
                     .count();
+                let prior_sim = if skel.len() >= 24 {
+                    self.recent_bash_skeletons
+                        .iter()
+                        .filter(|(s, ep)| *ep == self.edit_epoch && s.len() >= 24 && query_jaccard(s, &skel) >= 0.72)
+                        .count()
+                } else {
+                    0
+                };
                 self.recent_bash_skeletons.push((skel, self.edit_epoch));
                 if self.recent_bash_skeletons.len() > RECENT_CALL_WINDOW {
                     self.recent_bash_skeletons.remove(0);
                 }
-                if prior_skel >= 2 && out.ok {
+                if (prior_skel >= 1 || prior_sim >= 2) && out.ok {
                     skeleton_warned = true;
                     out.content.push_str(
-                        "\n（同じパターンのコマンドを繰り返しています。これ以上の部分読み込みをやめ、既知の API 情報で実装・動作確認へ進んでください。次も同じパターンなら自動ブロックされます）",
+                        "\n（同じ／類似パターンのコマンドを繰り返しています。これ以上の部分読み込みをやめ、既知の API 情報で write_file / edit_file による実装・動作確認へ進んでください。次も同じパターンなら自動ブロックされます）",
                     );
                 }
             }
@@ -580,16 +606,104 @@ fn query_jaccard(a: &str, b: &str) -> f32 {
     inter / union
 }
 
-/// Normalize a bash command by collapsing digit runs to `#` and whitespace to single spaces,
-/// so endless pagination loops (`src[i+800:i+1600]`, `src[i+1600:i+2400]`, `-Skip 200`, `-Skip 400`) share one skeleton.
+/// Strip a trailing pagination pipe (`| Select-Object ...`, `| head ...`, `| tail ...`) outside quotes so changing
+/// slice line counts or dropping the pipe does not evade skeleton detection.
+fn strip_trailing_pager_pipe(cmd: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_escape = false;
+    let mut last_pipe: Option<usize> = None;
+    for (idx, ch) in cmd.char_indices() {
+        if let Some(q) = quote {
+            if prev_escape {
+                prev_escape = false;
+            } else if ch == '\\' {
+                prev_escape = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '|' {
+            last_pipe = Some(idx);
+        }
+    }
+    if let Some(pos) = last_pipe {
+        let tail = cmd[pos + 1..].trim_start().to_ascii_lowercase();
+        let is_pager = ["select-object", "head", "tail"].iter().any(|kw| {
+            tail.strip_prefix(kw)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == '-'))
+        });
+        if is_pager {
+            return cmd[..pos].trim_end();
+        }
+    }
+    cmd
+}
+
+/// Normalize a bash command by stripping trailing pagination pipes, collapsing nested quoted literals (`'...'` inside
+/// `"..."` or `"..."` inside `'...'`) to `'S'`/`"S"`, collapsing digit runs to `#`, and collapsing whitespace.
+/// Endless slicing/inspection loops (`src[i+800:i+1600]`, `src.find('def run')` / `src.find('def mount')`) then share
+/// one skeleton while distinct top-level scripts remain distinct.
 fn extract_bash_skeleton(arguments: &str) -> Option<String> {
-    let cmd = serde_json::from_str::<serde_json::Value>(arguments.trim())
+    let raw = serde_json::from_str::<serde_json::Value>(arguments.trim())
         .ok()
         .and_then(|v| v.get("command").and_then(|c| c.as_str()).map(String::from))?;
-    let mut out = String::with_capacity(cmd.len());
+    let base = strip_trailing_pager_pipe(raw.trim());
+    let mut out = String::with_capacity(base.len());
     let mut in_digits = false;
     let mut in_space = false;
-    for ch in cmd.trim().chars() {
+    let mut outer_quote: Option<char> = None;
+    let mut nested_quote: Option<char> = None;
+    let mut prev_escape = false;
+    for ch in base.chars() {
+        if let Some(nq) = nested_quote {
+            if prev_escape {
+                prev_escape = false;
+            } else if ch == '\\' {
+                prev_escape = true;
+            } else if ch == nq {
+                out.push(nq);
+                nested_quote = None;
+            }
+            continue;
+        }
+        if let Some(oq) = outer_quote {
+            if prev_escape {
+                prev_escape = false;
+                out.push(ch);
+                in_digits = false;
+                in_space = false;
+                continue;
+            }
+            if ch == '\\' {
+                prev_escape = true;
+                out.push(ch);
+                in_digits = false;
+                in_space = false;
+                continue;
+            }
+            if ch == oq {
+                outer_quote = None;
+                out.push(ch);
+                in_digits = false;
+                in_space = false;
+                continue;
+            }
+            if (oq == '"' && ch == '\'') || (oq == '\'' && ch == '"') {
+                nested_quote = Some(ch);
+                out.push(ch);
+                out.push('S');
+                in_digits = false;
+                in_space = false;
+                continue;
+            }
+        } else if ch == '"' || ch == '\'' {
+            outer_quote = Some(ch);
+            out.push(ch);
+            in_digits = false;
+            in_space = false;
+            continue;
+        }
         if ch.is_ascii_digit() {
             if !in_digits {
                 out.push('#');
@@ -608,6 +722,7 @@ fn extract_bash_skeleton(arguments: &str) -> Option<String> {
             in_space = false;
         }
     }
+    let out = out.trim().to_string();
     if out.len() >= 16 { Some(out) } else { None }
 }
 
@@ -864,23 +979,30 @@ mod tests {
     #[tokio::test]
     async fn repeated_failure_is_pointed_out() {
         let bad = || tools_reply(vec![call("x", "read_file", r#"{"path":"missing.rs"}"#)]);
+        // 3rd identical failure blocks while keeping tool schemas intact (preserves KV cache).
         let (mut a, dir) = agent(vec![bad(), bad(), bad(), text_reply("諦めます")], Permission::Default);
         let mut ui = ScriptedUi::default();
-        a.run("x", &mut ui).await;
+        assert_eq!(a.run("x", &mut ui).await, StopReason::Completed);
         let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
         assert!(!tools[0].content.contains("2 回失敗") && tools[1].content.contains("2 回失敗"));
         assert!(tools[2].content.contains("ブロック"));
+        assert_eq!(a.brain.requests[0].tools, a.brain.requests[3].tools);
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn repeated_success_is_warned_then_blocked_and_stops_on_persistent_loop() {
         let same = || tools_reply(vec![call("x", "list_dir", "{}")]);
-        let (mut a, dir) = agent(vec![same(), same(), same(), same(), same(), text_reply("never")], Permission::Default);
+        // Turns: 1(ok), 2(warn), 3(block #1), 4(block #2), 5(block #3 -> LoopDetected)
+        let (mut a, dir) = agent(
+            vec![same(), same(), same(), same(), same(), text_reply("never")],
+            Permission::Default,
+        );
         a.max_turns = 0;
         let mut ui = ScriptedUi::default();
         let stop = a.run("x", &mut ui).await;
         assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        assert!(a.brain.requests.iter().all(|r| !r.tools.is_empty()));
         let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
         assert!(tools[1].content.contains("同じ呼び出しを繰り返しています"));
         assert!(tools[2].content.contains("ブロック"));
@@ -908,11 +1030,15 @@ mod tests {
     async fn cycle_loop_is_blocked() {
         let a_call = || tools_reply(vec![call("a", "list_dir", r#"{"path":"."}"#)]);
         let b_call = || tools_reply(vec![call("b", "list_dir", r#"{"path":"src"}"#)]);
-        let (mut a, dir) = agent(vec![a_call(), b_call(), a_call(), b_call(), a_call(), text_reply("broke")], Permission::Default);
+        let (mut a, dir) = agent(
+            vec![a_call(), b_call(), a_call(), b_call(), a_call(), text_reply("broke")],
+            Permission::Default,
+        );
         let mut ui = ScriptedUi::default();
         assert_eq!(a.run("cycle", &mut ui).await, StopReason::Completed);
         let tools: Vec<&Msg> = a.history.iter().filter(|m| m.role == "tool").collect();
         assert!(tools[4].content.contains("ブロック"));
+        assert!(!a.brain.requests[5].tools.is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -960,27 +1086,59 @@ mod tests {
     }
 
     #[test]
-    fn bash_pagination_skeleton_loop_is_warned_then_blocked() {
+    fn bash_pagination_and_nested_quote_skeleton_loops_are_warned_then_blocked() {
         let (mut a, dir) = agent(vec![], Permission::Auto);
-        let mk = |lo: usize, hi: usize| {
+        let mk = |needle: &str, hi: usize, pipe: bool| {
+            let suffix = if pipe { " | Select-Object -First 40" } else { "" };
             call(
-                &lo.to_string(),
+                needle,
                 "bash",
-                &format!(r#"{{"command":"python -c \"print(src[i+{lo}:i+{hi}])\" | Select-Object -First 40"}}"#),
+                &format!(
+                    r#"{{"command":"python -c \"import veil, inspect; src=inspect.getsource(veil.App); i=src.find('{needle}'); print(src[i:i+{hi}])\" 2>&1{suffix}"}}"#
+                ),
             )
         };
-        let c1 = mk(800, 1600);
-        let c2 = mk(1600, 2400);
-        let c3 = mk(2400, 3200);
-        let c4 = mk(3200, 4000);
+        let c1 = mk("def run", 1200, true);
+        let c2 = mk("def mount", 2500, true);
+        let c3 = mk("def route", 800, false);
         assert!(a.loop_block_reason(&c1).is_none());
         a.record_and_note(&c1, ToolOutput::ok("chunk1"));
         assert!(a.loop_block_reason(&c2).is_none());
-        a.record_and_note(&c2, ToolOutput::ok("chunk2"));
-        assert!(a.loop_block_reason(&c3).is_none());
-        let out3 = a.record_and_note(&c3, ToolOutput::ok("chunk3"));
-        assert!(out3.content.contains("同じパターンのコマンドを繰り返しています"));
-        assert!(a.loop_block_reason(&c4).is_some());
+        let out2 = a.record_and_note(&c2, ToolOutput::ok("chunk2"));
+        assert!(out2.content.contains("パターンのコマンドを繰り返しています"));
+        // 3rd call sharing the normalized skeleton (even with different inner quote and no pager pipe) is blocked early.
+        assert!(a.loop_block_reason(&c3).is_some());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn bash_high_similarity_inspection_cluster_blocks_on_fourth_and_resets_after_edit() {
+        let (mut a, dir) = agent(vec![], Permission::Auto);
+        let mk = |cls: &str| {
+            call(
+                cls,
+                "bash",
+                &format!(r#"{{"command":"python -c \"import veil, inspect; print(inspect.getsource(veil.{cls})[:2000])\""}}"#),
+            )
+        };
+        for (i, cls) in ["App", "Request", "Response"].iter().enumerate() {
+            let c = mk(cls);
+            assert!(a.loop_block_reason(&c).is_none(), "cls={cls}");
+            let out = a.record_and_note(&c, ToolOutput::ok("src"));
+            if i == 2 {
+                assert!(out.content.contains("繰り返しています"));
+            }
+        }
+        // 4th similar inspection call in the same edit_epoch is blocked before SSM lock-in.
+        assert!(a.loop_block_reason(&mk("Route")).is_some());
+        // Writing a file bumps edit_epoch and resets the bash budget.
+        a.record_and_note(&call("w", "write_file", r#"{"path":"server.py","content":"import veil\n"}"#), ToolOutput::ok("ok"));
+        assert!(a.loop_block_reason(&mk("Route")).is_none());
+        // Distinct top-level single-quoted scripts are never collapsed together.
+        assert_ne!(
+            extract_bash_skeleton(r#"{"command":"python -c 'print(123)'"}"#),
+            extract_bash_skeleton(r#"{"command":"python -c 'import os; print(os.getcwd())'"}"#)
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

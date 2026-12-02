@@ -95,7 +95,7 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, activity: Arc
 }
 
 /// Short PowerShell hints when a model accidentally sends POSIX shell idioms on Windows.
-fn shell_hint(shell: ShellKind, stdout: &str, stderr: &str) -> Option<&'static str> {
+fn shell_hint(shell: ShellKind, command: &str, stdout: &str, stderr: &str) -> Option<&'static str> {
     if !matches!(shell, ShellKind::Pwsh | ShellKind::Powershell) {
         return None;
     }
@@ -114,6 +114,14 @@ fn shell_hint(shell: ShellKind, stdout: &str, stderr: &str) -> Option<&'static s
     }
     if combined.contains("Get-ChildItem:") && combined.contains("'la'") {
         return Some("ヒント: PowerShell では ls -la は使えません。Get-ChildItem または list_dir を使ってください。");
+    }
+    let lower = command.to_ascii_lowercase();
+    if lower.contains('|')
+        && (lower.contains("select-string") || lower.contains("select-object") || lower.contains("findstr"))
+    {
+        return Some(
+            "ヒント: パイプ（Select-String / Select-Object 等）で出力を絞ると Traceback の原因行やエラー詳細が隠れます。原因確認時はパイプを外してコマンドをそのまま実行してください。",
+        );
     }
     None
 }
@@ -207,9 +215,16 @@ pub async fn run(ctx: &ToolCtx, command: &str, cwd: &Path, timeout_s: u64, ui: &
     }
     let ok = stopped.is_none() && code == Some(0);
     if !ok {
-        if let Some(hint) = shell_hint(shell, &stdout, &stderr) {
+        if let Some(hint) = shell_hint(shell, command, &stdout, &stderr) {
             text.push_str(&format!("（{hint}）\n"));
         }
+    } else if matches!(shell, ShellKind::Pwsh | ShellKind::Powershell)
+        && command.contains('|')
+        && (stdout.contains("Traceback (most recent call last):") || stderr.contains("Traceback (most recent call last):"))
+    {
+        text.push_str(
+            "（注意: 出力に Traceback が含まれています。PowerShell のパイプにより直前コマンドの非 0 終了コードが隠れているため、パイプを外して再実行してください）\n",
+        );
     }
     ToolOutput { content: text.trim_end().to_string(), ok }
 }
@@ -309,12 +324,13 @@ mod tests {
 
     #[test]
     fn powershell_hints_cover_common_posix_mistakes() {
-        assert!(shell_hint(ShellKind::Pwsh, "", "Could not find a part of the path 'C:\\dev\\null'.").is_some());
-        assert!(shell_hint(ShellKind::Pwsh, "", "ParserError: python - <<'EOF'").is_some());
-        assert!(shell_hint(ShellKind::Pwsh, "", "用語 'head' は認識されません").is_some());
-        assert!(shell_hint(ShellKind::Pwsh, "", "Write-Output: 必須パラメーターが不足: InputObject").is_some());
-        assert!(shell_hint(ShellKind::Pwsh, "", "Get-ChildItem: パラメーター名 'la'").is_some());
-        assert!(shell_hint(ShellKind::Bash, "", "Could not find /dev/null").is_none());
+        assert!(shell_hint(ShellKind::Pwsh, "x", "", "Could not find a part of the path 'C:\\dev\\null'.").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "x", "", "ParserError: python - <<'EOF'").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "x", "", "用語 'head' は認識されません").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "x", "", "Write-Output: 必須パラメーターが不足: InputObject").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "x", "", "Get-ChildItem: パラメーター名 'la'").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "python verify.py 2>&1 | Select-String err", "fail", "").is_some());
+        assert!(shell_hint(ShellKind::Bash, "x", "", "Could not find /dev/null").is_none());
     }
 
     #[tokio::test]

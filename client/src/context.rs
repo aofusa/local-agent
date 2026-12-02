@@ -14,7 +14,7 @@ const RULE_FILE_MAX: usize = 16 * 1024;
 pub fn system_prompt(locale: &str, permission: Permission, shell: ShellKind) -> String {
     let shell_rule = match shell {
         ShellKind::Pwsh | ShellKind::Powershell => {
-            "- The bash tool runs Windows PowerShell (pwsh). Never use POSIX-only idioms (/dev/null, <<EOF heredocs, head, tail, ls -la, bare echo); use $null, @'...'@ | python -, Select-Object -First/-Last, Get-ChildItem, or python -c."
+            "- The bash tool runs Windows PowerShell (pwsh). Never use POSIX-only idioms (/dev/null, <<EOF heredocs, head, tail, ls -la, bare echo) and avoid Format-Table; use $null, @'...'@ | python -, Get-ChildItem, or python -c."
         }
         ShellKind::Cmd => "- The bash tool runs Windows cmd.exe; use cmd-compatible syntax or python.",
         _ => "- The bash tool runs a POSIX shell (sh/bash).",
@@ -33,16 +33,19 @@ mark items done as you go. One-step questions: skip todo_write.\n\
 - Explore with glob, grep, list_dir; read_file before edit_file (exact unique `old` without line numbers). \
 Ignore unrelated subprojects.\n\
 - Strictly use the library, framework, or language requested by the user; never silently substitute another library.\n\
-- Check local tools and installed packages via bash FIRST (e.g. `pip show`, `python -c \"import ...; help(...)\"`, `--help`) \
+- Check local tools and installed packages via bash FIRST (e.g. `pip show`, one concise `python -c` printing `dir(...)` and \
+`inspect.signature`/`inspect.getdoc` of key classes, or `--help`) \
 before calling web_search. web_search is slow (several minutes via Tor); use it only when local inspection cannot answer, \
 and never repeat similar searches.\n\
-- Keep API inspection brief (1-2 short commands for public signatures/docstrings), then immediately write and test the implementation.\n\
+- Avoid repeated `inspect.getsource` slicing; after 1-2 short inspection commands, immediately write a minimal implementation \
+and verify by running it.\n\
 {shell_rule}\n\
 - Each bash call runs in its own process; background jobs (`&`, `Start-Job`) die when the command exits. To verify a \
 server or daemon, run ONE self-contained command or test script that picks a free port (avoid 8080/2024/8188/3000), \
-starts the server as a subprocess, sends real requests checking every required endpoint (status, headers, body), \
+starts the server as a subprocess, sends real requests checking every required endpoint (matching registered HTTP methods, status, headers, body), \
 and terminates the server cleanly in a finally block.\n\
 - Verify all changes with actual command output before finishing.{approval_note}\n\
+- Run test/verification commands directly WITHOUT piping through Select-String/Select-Object, because PowerShell pipes hide tracebacks and mask non-zero exit codes.\n\
 - If the same failure happens twice, diagnose the root cause and change approach or call ask_user.\n\
 - Never read .env files, keys, or credentials. Call image_generate only when an image is the deliverable.\n\
 - End with a short summary of what changed, what was verified, and what remains, without a tool call."
@@ -265,7 +268,7 @@ mod tests {
         assert!(auto.contains("POSIX"));
         assert!(auto.contains("Check local tools and installed packages via bash FIRST"));
         assert!(auto.contains("self-contained command"));
-        assert!(tokens(&auto) < 650);
+        assert!(tokens(&auto) < 750);
     }
 
     #[test]
