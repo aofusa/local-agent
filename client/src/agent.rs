@@ -185,6 +185,9 @@ impl<B: Brain> Agent<B> {
             max_tokens: self.reply_tokens(),
             temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
+            // Apply a temporary span-wide repeat penalty only on recovery turns right after a loop block (0 KV-cache cost).
+            repeat_penalty: (self.blocked_turn_streak > 0).then_some(1.15),
+            repeat_last_n: (self.blocked_turn_streak > 0).then_some(512),
         };
         (request, fit)
     }
@@ -308,6 +311,11 @@ impl<B: Brain> Agent<B> {
         }
         if blocked_in_turn == calls.len() && !calls.is_empty() {
             self.blocked_turn_streak += 1;
+            if self.blocked_turn_streak == 1 {
+                self.push(Msg::user(
+                    "直前の呼び出しは反復のためブロックされました。未完了のタスクを確認し、同じコマンドを繰り返さず別のツールまたは別のコマンドで次の工程（実装・修正・または動作確認）へ進んでください。",
+                ));
+            }
             if self.blocked_turn_streak >= MAX_BLOCKED_TURNS && stop.is_none() {
                 stop = Some(StopReason::LoopDetected(
                     "同じ呼び出し（または反復サイクル）が連続してブロックされました".into(),
@@ -562,6 +570,8 @@ commands run and their results, open items. Under 200 words, in the user's langu
             max_tokens: self.reply_tokens().min(1200),
             temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
+            repeat_penalty: None,
+            repeat_last_n: None,
         };
         self.cancel.store(false, Ordering::SeqCst);
         let reply = self.brain.turn(&request, ui, &self.cancel).await?;
@@ -987,6 +997,10 @@ mod tests {
         assert!(!tools[0].content.contains("2 回失敗") && tools[1].content.contains("2 回失敗"));
         assert!(tools[2].content.contains("ブロック"));
         assert_eq!(a.brain.requests[0].tools, a.brain.requests[3].tools);
+        assert!(a.brain.requests[0].repeat_penalty.is_none());
+        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.15));
+        assert_eq!(a.brain.requests[3].repeat_last_n, Some(512));
+        assert!(a.history.iter().any(|m| m.role == "user" && m.content.contains("反復のためブロック")));
         std::fs::remove_dir_all(dir).ok();
     }
 
