@@ -55,7 +55,7 @@ pub const NAMES: &[&str] = &[
     "image_generate",
 ];
 
-/// JSON Schemas sent to the host every turn. Short on purpose: the host's 27B has a 4096-token window.
+/// JSON Schemas sent to the host every turn. Kept compact for the host's context window.
 pub fn schemas(remote: bool) -> Vec<Value> {
     let s = |t: &str| json!({"type": t});
     let mut tools = vec![
@@ -153,7 +153,7 @@ impl ToolCtx {
             read_files: HashSet::new(),
             todos: Vec::new(),
             undo: Vec::new(),
-            result_chars: 8 * 1024,
+            result_chars: 24 * 1024,
             cancel,
         }
     }

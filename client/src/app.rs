@@ -177,7 +177,7 @@ impl App {
         }
         // The model sees it on the next request.
         let user = Msg::user(format!("{label}（利用者がホストの道具を直接使いました）"));
-        let reply = Msg::assistant(format!("{name} の結果:\n{}", tools::clip(&out.content, 2000)), vec![]);
+        let reply = Msg::assistant(format!("{name} の結果:\n{}", tools::clip(&out.content, 6000)), vec![]);
         if let Some(s) = &mut self.agent.session {
             s.append_msg(&user);
             s.append_msg(&reply);
@@ -331,7 +331,8 @@ impl App {
                     h.busy.unwrap_or_else(|| "なし".into())),
             format!("推論モデル: {}（文脈 {} トークン）  画像モデル: {}", self.model_label(Kind::Inference),
                     self.agent.context_window, self.model_label(Kind::Image)),
-            format!("思考: {}  許可: {}  最大ターン: {}", self.agent.mode.as_str(), self.agent.policy.mode.as_str(), self.agent.max_turns),
+            format!("思考: {}  許可: {}  最大ターン: {}", self.agent.mode.as_str(), self.agent.policy.mode.as_str(),
+                    format_max_turns(self.agent.max_turns)),
             format!("会話: {} 件  編集の取り消し: {} 件", self.agent.history.len(), self.agent.tools.undo.len()),
             format!("セッション: {}", self.agent.session.as_ref().map(|s| s.path.display().to_string()).unwrap_or_else(|| "なし".into())),
         ]
@@ -539,4 +540,24 @@ pub fn install_ctrl_c(cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) {
             eprintln!("\n（もう一度 Ctrl-C で終了、または /quit）");
         }
     });
+}
+
+pub fn format_max_turns(max_turns: u32) -> String {
+    if max_turns == 0 {
+        "無制限".into()
+    } else {
+        max_turns.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_turns_status_label() {
+        assert_eq!(format_max_turns(0), "無制限");
+        assert_eq!(format_max_turns(1), "1");
+        assert_eq!(format_max_turns(40), "40");
+    }
 }
