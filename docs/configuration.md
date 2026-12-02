@@ -11,7 +11,7 @@
 | `CHROMA_MAX_PIXELS` / `CHROMA_STEPS` | 空（1048576 / 28） | Chroma の画素数の上限とステップ数（遅い GPU 向け） |
 | `LLM_SERVER` / `LLM_PRESET` / `LLM_PORT` | セットアップが設定 / `tools\llm\models.ini` / `8080` | 27B を動かす llama-server とルータのプリセット、待受ポート（`start-llm.ps1` が使う。ループバックのみ） |
 | `LLM_URL` / `LLM_MODEL` | `http://127.0.0.1:8080/v1` / `qwen3.8-27b-abliterated` | ルータの OpenAI 互換 URL と、画像のタグ生成（ワークフロー）が使うプリセットの節。推論モデルを選ばない実行のチャットタブと `/coder/turn` もこれを使う |
-| `LLM_CONTEXT` | `4096` | `LLM_MODEL` の context。選んだ推論モデルは一覧の `context` を使う |
+| `LLM_CONTEXT` | `32768` | `LLM_MODEL` の context。選んだ推論モデルは一覧の `context` を使う |
 | `LLM_ENGINE` | `llamacpp` | macOS だけ: `mlx` なら `start-llm.sh` が MLX 優先のルータ（`furry_agent.mlx_router`）を起動する（`setup-llm.sh` が書く） |
 | `COMFYUI_MAIN_DIR` ほか `COMFYUI_*` | セットアップが設定 | `start-comfyui.ps1` が使う ComfyUI（`tools\comfyui`）、その Python、モデルの置き場、`extra_model_paths.yaml` |
 | `COMFYUI_EXTRA_ARGS` | 空 | ComfyUI の追加引数 |
@@ -31,14 +31,15 @@
 | `SEARCH_FILTER` / `SEARCH_CRITIQUE` / `SEARCH_AUTO_ROUTE` | `1` | フィルタ / 思考モードの批評と追加ラウンド / 決まらない文のルータ判定 |
 | `SEARCH_MAX_ROUNDS` / `SEARCH_MAX_PAGES` / `SEARCH_WALL_CLOCK_S` | `4` / `12` / `0` | 思考モードの検索のラウンド（1〜50）、読むページ（1〜500）、全体の時間の予算（0 = なし） |
 | `SEARCH_HITS_PER_INTENT` | `4` | 1 つの検索意図から reader に渡す結果数 |
-| `CHAT_THINK_TOKENS` | `3072` | 思考モードで回答に足す思考トークンの上限（context と速さの範囲内で使う） |
+| `CHAT_THINK_TOKENS` | `8192` | 思考モードで回答に足す思考トークンの上限（context の範囲内で使う） |
 | `SANDBOX_DOCKER` / `SANDBOX_USER` / `SANDBOX_WAIT_S` | `docker` / `10001:10001` / 空 | コード実行の docker コマンド（無ければ実行も Docker Desktop の起動もしない）、コンテナ内の uid:gid（root は不可）、画像タブの生成が終わるのを待つ上限（空 = 生成が進んでいるあいだは待つ） |
 | `BONSAI_LLAMA_SERVER` / `BONSAI_MODELS_DIR` | セットアップが設定 | 検索モデルを動かす llama-server.exe（PrismML fork。`LLM_SERVER` と同じ build）と、モデルの置き場 |
+| `BONSAI_CTX` | `8192` | 検索用の小型モデル（reader・フィルタ・ルータ）の context |
 | `BONSAI_MODEL` | 空（自動） | reader のモデルを固定する（`ternary-8b` など）。入らなければ断る |
 | `BONSAI_RESERVE_MB` | `3072` | モデルを何体載せるか決めるときに残す空きメモリ |
 | `JOB_LOCK_TIMEOUT_S` | 空 | もう片方のタブの実行が終わるのを待つ上限（空 = 相手が動いているあいだは待つ） |
 | `CLAIM_VERIFY` / `CLAIM_VERIFY_FAIL_OPEN` | `1` / `0` | 主張の突き合わせ（`0` で旧来の統合） / 失敗時に無監査の回答を出すか |
-| `CLAIM_MAX` / `CLAIM_QUOTE_CHARS` / `CLAIM_TIMEOUT_S` | `12` / `400` / `0` | 主張の上限（1〜200）、判定に見せる抜粋の長さ（80〜20000）、抽出 + 判定 + 監査の時間の予算（0 = なし） |
+| `CLAIM_MAX` / `CLAIM_QUOTE_CHARS` / `CLAIM_TIMEOUT_S` | `12` / `800` / `0` | 主張の上限（1〜200）、判定に見せる抜粋の長さ（80〜20000）、抽出 + 判定 + 監査の時間の予算（0 = なし） |
 | `CONTROLLER_MAX_STEPS` | `3` | 自律モードで道具を使う回数の上限（1〜50） |
 | `CONTROLLER_WALL_CLOCK_S` | 空（`SEARCH_WALL_CLOCK_S`） | 自律モード全体の時間の予算（どちらも 0 なら無し）。`SEARCH_WALL_CLOCK_S` を設定したときは、それを超えない |
 
@@ -62,8 +63,8 @@
 
 | id | 表示名 | ファイル | context | 思考 | パラメータ | 出典 |
 |---|---|---|---|---|---|---|
-| `qwen3.8-27b-abliterated` | Qwen 3.8 27B abliterated | `config/llm_model.json`（IQ3_M、mmproj あり）。macOS は MLX 4bit 版（`setup-mlx.sh`）も可 | 4096 | あり | temp 0.4、repeat-penalty 1.1（v0.11 と同じ。タグの JSON を閉じさせるため） | 公式の推奨（思考なし: temp 0.7、top-p 0.8、top-k 20、presence-penalty 1.5）より低い温度は、タグ生成の安定を優先して v0.11 の値を保った |
-| `bonsai-2.5-27b-abliterated` | Bonsai 2.5 27B abliterated | `config/search_models.json` の同じ id（PTQ1_0、6.0GB。検索の代理リーダーと同じファイル） | 8192 | なし（思考モードでも本文だけ） | temp 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0、GPU にすべての層 | [Ternary Bonsai 2.5 27B の推奨](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)（思考なし: temperature 0.7、top_p 0.8、top_k 20、min_p 0.0、presence_penalty 1.5、repetition_penalty 1.0） |
+| `qwen3.8-27b-abliterated` | Qwen 3.8 27B abliterated | `config/llm_model.json`（IQ3_M、mmproj あり）。macOS は MLX 4bit 版（`setup-mlx.sh`）も可 | 32768 | あり | temp 0.4、repeat-penalty 1.1（v0.11 と同じ。タグの JSON を閉じさせるため） | 公式の推奨（思考なし: temp 0.7、top-p 0.8、top-k 20、presence-penalty 1.5）より低い温度は、タグ生成の安定を優先して v0.11 の値を保った |
+| `bonsai-2.5-27b-abliterated` | Bonsai 2.5 27B abliterated | `config/search_models.json` の同じ id（PTQ1_0、6.0GB。検索の代理リーダーと同じファイル） | 32768 | なし（思考モードでも本文だけ） | temp 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0、GPU にすべての層 | [Ternary Bonsai 2.5 27B の推奨](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)（思考なし: temperature 0.7、top_p 0.8、top_k 20、min_p 0.0、presence_penalty 1.5、repetition_penalty 1.0） |
 
 画像のタグ生成（ComfyUI のワークフロー）は、選んだ推論モデルによらずルータの `LLM_MODEL` を使います。
 
@@ -76,7 +77,7 @@
   "id": "mac-bonsai-2.5-27b-abliterated",
   "label": "Bonsai 2.5 27B abliterated（Mac の llama.cpp）",
   "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18090/v1", "model": "bonsai-2.5-27b-abliterated"},
-  "context": 8192,
+  "context": 32768,
   "thinking": "off",
   "vision": false
 }
@@ -180,14 +181,14 @@
 
 | まとまり | キー |
 |---|---|
-| 検索 | `SEARCH_MAX_INTENTS`（1 ラウンドの検索意図、既定 3、1〜7）、`SEARCH_INTENT_TIMEOUT_S`（1 つの検索意図、空 = `SEARCH_TIMEOUT_S` の 3 倍）、`SEARCH_MAX_REDIRECTS`（3）、`SEARCH_PAGE_TEXT_CHARS`（取得したページから残す字数、4000）、`TOR_BOOTSTRAP_TIMEOUT_S`（Tor の起動、90 秒） |
-| reader | `BONSAI_MAX_TOOL_ROUNDS`（ページを開く回数、2）、`BONSAI_PAGE_TIMEOUT_S`（1 ページの取得、20 秒）、`BONSAI_PAGE_CHARS`（reader に見せる字数、1200）、`BONSAI_PAGE_KEEP_CHARS`（主張の検証用に残す字数、3000）、`BONSAI_LEADER_CTX`（代理 27B の context、8192） |
-| トークン | `CHAT_TOKENS` / `CHAT_ANSWER_MIN`（1536 / 512）、`SEARCH_PLAN_TOKENS` / `_THINK`（400 / 700）、`SEARCH_CARD_TOKENS`（700）、`SEARCH_CRITIQUE_TOKENS`（900）、`SEARCH_SYNTH_TOKENS` / `_THINK` / `SEARCH_SYNTH_ANSWER_MIN`（1200 / 1600 / 800）、`CLAIM_EXTRACT_TOKENS` / `CLAIM_VERIFY_TOKENS`（1200 / 2000）、`WRITE_OUTLINE_TOKENS` / `WRITE_DRAFT_TOKENS` / `WRITE_ANSWER_MIN` / `WRITE_REVISE_TOKENS`（1500 / 3000 / 1200 / 1200）、`CODE_TOKENS` / `CODE_ANSWER_MIN`（3500 / 1200）、`CONTROLLER_DECISION_TOKENS`（400）、`CODER_MAX_TOKENS` / `CODER_MIN_ROOM`（2048 / 256） |
-| 長さ・件数 | `CLAIM_AUDIT_MAX`（監査する文、24）、`CHAT_HISTORY_CHARS`（4000）、`CHAT_THINK_RESERVE`（256）、`WRITE_MAX_EDITS`（8）、`WRITE_TAIL_CHARS`（1200）、`WRITE_RESEARCH_CHARS`（1500）、`CODE_SHOW_TAIL_CHARS`（4000）、`CODE_FIX_STDOUT_CHARS` / `CODE_FIX_STDERR_CHARS`（1000 / 1500）、`CONTROLLER_SUMMARY_CHARS` / `CONTROLLER_PROMPT_SUMMARY_CHARS`（1000 / 500） |
-| コード実行 | `SANDBOX_TAIL_BYTES`（8192）、`SANDBOX_MAX_FILES`（20）、`SANDBOX_MAX_FILE_BYTES`（200000）、`SANDBOX_DESKTOP_START_S`（Docker Desktop の起動待ち、180 秒） |
+| 検索 | `SEARCH_MAX_INTENTS`（1 ラウンドの検索意図、既定 3、1〜7）、`SEARCH_INTENT_TIMEOUT_S`（1 つの検索意図、空 = `SEARCH_TIMEOUT_S` の 3 倍）、`SEARCH_MAX_REDIRECTS`（3）、`SEARCH_PAGE_TEXT_CHARS`（取得したページから残す字数、8000）、`TOR_BOOTSTRAP_TIMEOUT_S`（Tor の起動、90 秒） |
+| reader | `BONSAI_CTX`（reader 等の context、8192）、`BONSAI_MAX_TOOL_ROUNDS`（ページを開く回数、2）、`BONSAI_PAGE_TIMEOUT_S`（1 ページの取得、20 秒）、`BONSAI_PAGE_CHARS`（reader に見せる字数、2400）、`BONSAI_PAGE_KEEP_CHARS`（主張の検証用に残す字数、6000）、`BONSAI_LEADER_CTX`（代理 27B の context、32768） |
+| トークン | `CHAT_TOKENS` / `CHAT_ANSWER_MIN`（4096 / 1024）、`SEARCH_PLAN_TOKENS` / `_THINK`（800 / 1500）、`SEARCH_CARD_TOKENS`（1400）、`SEARCH_CRITIQUE_TOKENS`（2000）、`SEARCH_SYNTH_TOKENS` / `_THINK` / `SEARCH_SYNTH_ANSWER_MIN`（3072 / 4096 / 1536）、`CLAIM_EXTRACT_TOKENS` / `CLAIM_VERIFY_TOKENS`（2400 / 4096）、`WRITE_OUTLINE_TOKENS` / `WRITE_DRAFT_TOKENS` / `WRITE_ANSWER_MIN` / `WRITE_REVISE_TOKENS`（3072 / 8192 / 2048 / 3072）、`CODE_TOKENS` / `CODE_ANSWER_MIN`（8192 / 2048）、`CONTROLLER_DECISION_TOKENS`（1024）、`CODER_MAX_TOKENS` / `CODER_MIN_ROOM`（4096 / 512） |
+| 長さ・件数 | `CLAIM_AUDIT_MAX`（監査する文、48）、`CHAT_HISTORY_CHARS`（12000）、`CHAT_THINK_RESERVE`（512）、`WRITE_MAX_EDITS`（16）、`WRITE_TAIL_CHARS`（4000）、`WRITE_RESEARCH_CHARS`（6000）、`CODE_SHOW_TAIL_CHARS`（8000）、`CODE_FIX_STDOUT_CHARS` / `CODE_FIX_STDERR_CHARS`（3000 / 4000）、`CONTROLLER_SUMMARY_CHARS` / `CONTROLLER_PROMPT_SUMMARY_CHARS`（3000 / 1500） |
+| コード実行 | `SANDBOX_TAIL_BYTES`（16384）、`SANDBOX_MAX_FILES`（20）、`SANDBOX_MAX_FILE_BYTES`（200000）、`SANDBOX_DESKTOP_START_S`（Docker Desktop の起動待ち、180 秒） |
 | その他 | `JOB_LOCK_LEASE_S` / `JOB_LOCK_RENEW_S`（ロックの期限 900 秒 / 延長の間隔 60 秒）、`IMAGE_MAX_MB` / `IMAGE_MAX_SIDE`（添付画像 1 枚 10 MB / 4096 px） |
 
-- トークンの値を上げても、1 回の呼び出しは context（`LLM_CONTEXT`、`BONSAI_CTX`）の範囲に収めます。この端末の context 4096 では、それより大きくしても変わりません。
+- トークンの値を上げても、1 回の呼び出しは context（`LLM_CONTEXT` 32768、`BONSAI_CTX` 8192）の範囲に収めます。context を超えて設定してもそれ以上増えません。
 - コンテナ実行の上限（60 秒、2g、2 CPU、256 pids、ネットワークなし、実行 2 回）は安全のための規則なので、`.env` では変えません。参照画像の 4 枚、生成の既定値（832×1216、steps 28 など）、主張の検証の門（20 字の一致）も同じく固定です。
 
 cirka 向けの `POST /coder/turn` は、`LLM_URL`、`LLM_MODEL`、`LLM_CONTEXT`、`AGENT_IDLE_TIMEOUT_S`、`JOB_LOCK_TIMEOUT_S` を使います。

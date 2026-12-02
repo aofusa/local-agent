@@ -14,7 +14,7 @@
 | チャットタブのコードで「docker コマンドがありません」 | Docker（Docker Desktop か Docker Engine）を入れて `.\scripts\setup-sandbox.ps1`（イメージ取得と動作確認）。docker が無いあいだは何も起動しない |
 | チャットタブのコードで「Docker のエンジンに接続できません」 | Docker Desktop が入っていれば承認後に自動で起動・停止する。Docker Engine を使っているならそのエンジンを起動する |
 | 「コンテナイメージ python:3.12-slim がありません」 | `.\scripts\setup-sandbox.ps1`（Rust は `-Rust`）。実行時はイメージを取得しない（`--pull never`） |
-| 思考モードなのに「思考」の折りたたみが出ない | context（4096）に答えの分と思考の余地が残らないと、思考なしで答える（`logs\furry_agent.log` の `thinking=False`）。代理リーダーが統合した検索の回答にも思考は無い |
+| 思考モードなのに「思考」の折りたたみが出ない | context（既定 32768）に答えの分と思考の余地が残らないと、思考なしで答える（`logs\furry_agent.log` の `thinking=False`）。代理リーダーが統合した検索の回答にも思考は無い |
 | 思考モードの文章・コードがとても遅い | この端末の 27B は約 0.9 トークン/秒。長い文章は章立てにするか「速い」で送る |
 | 「LLM サーバ（llama.cpp）に接続できないか、時間切れです」 | ルータが起動していない。`.\scripts\start-llm.ps1`（`start-all.ps1` も起動する）。`doctor.ps1` の「LLM ルータ」を確認 |
 | 「… model name=qwen3.8-27b-abliterated failed to load」 | 27B を読めなかった（多くはメモリ不足）。ComfyUI を再起動して ROCm の常駐メモリを解放するか、`setup-llm.ps1 -GpuOffload 0.4` で GPU に置く層を減らしてルータを再起動。ルータのウィンドウのログに理由が出る |
@@ -56,7 +56,7 @@
 | cirka「ホストに届きません」 | `cirka status` で確認。`cirka config set host http://<LAN IP>:2024`（`localhost` は cirka を動かす PC 自身のこと）。ホスト側で `open-firewall.ps1` を実行し、LangGraph が起動しているか確認 |
 | cirka「ホストに /coder/turn がありません」 | ホストの local-agent が v0.7.0 より古い。更新して LangGraph を再起動する |
 | cirka が「… の処理を待っています」のまま進まない | 画像タブやチャットタブが共有ロックを使っている。終われば自動で進む（最大 600 秒） |
-| cirka「文脈が溢れました」 | `/compact` で会話を要約するか、依頼を小さく区切る（ホストの 27B は context 4096） |
+| cirka「文脈が溢れました」 | `/compact` で会話を要約するか、依頼を小さく区切る（ホストの 27B は既定 context 32768） |
 | cirka のロゴや枠が崩れる・色が出ない | Windows Terminal など UTF-8 と 24 ビット色の使える端末で開く。色を消すなら `NO_COLOR=1`。端末が狭いと文字だけのロゴになる |
 | cirka の auto で確認メニューが出る | git push や再帰的な削除など、取り返しのつかない操作だけは auto でも確認する。毎回聞かれたくなければ「はい、以後このセッションでは確認しない」を選ぶ |
 
@@ -89,4 +89,4 @@
 - 思考トークンはルータの 27B だけです。代理リーダー（Ternary-Bonsai-2.5-27B）は `--reasoning off` のまま動かすので、代理で統合した回答には思考の折りたたみが出ません。
 - 検索モデルは PrismML の llama.cpp fork の Vulkan 版だけで動かします（Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため。27B のルータも同じ build）。ROCm 版は使いません。
 - チャットタブの自律モードは時間の上限を既定で持たないため、この端末では検索から執筆まで進む依頼に 1 時間近くかかることがあります。時間で区切りたいときは `CONTROLLER_WALL_CLOCK_S` を設定します。
-- cirka: ホストの 27B は context 4096・1 ターン数分です。ツールの結果は窓に合わせて切り詰めます。`bash` は OS のサンドボックスなしで cirka を動かした PC の上で動き、既定の auto では確認なしで実行します（危険な操作の一覧だけ確認）。信頼できないリポジトリでは `/default` か `/plan` で使ってください。実行中の中断は Ctrl-C（Esc ではありません）。ロゴの絵は JPG から作っており、SVG はまだ使っていません。
+- cirka: ホストの 27B は既定 context 32768・1 ターン数分です。ツールの結果は窓に合わせて切り詰めます。`max_turns` は既定で `0`（無制限）で、正の整数を設定したときだけ上限が掛かります。`bash` は OS のサンドボックスなしで cirka を動かした PC の上で動き、既定の auto では確認なしで実行します（危険な操作の一覧だけ確認）。信頼できないリポジトリでは `/default` か `/plan` で使ってください。実行中の中断は Ctrl-C（Esc ではありません）。ロゴの絵は JPG から作っており、SVG はまだ使っていません。

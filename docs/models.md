@@ -15,18 +15,18 @@
 | モデル | 位置づけ | 決め方と評価 |
 |---|---|---|
 | Huihui Qwen3.8 27B Abliterated（IQ3_M、mmproj 付き） | 既定の推論モデル。画像のタグ生成、チャットの会話・文章・コード、検索の計画、cirka | 利用者の指定（v0.1.0）。Danbooru タグの JSON を安定して返し、拒否で止まらない abliterated 版を使う |
-| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、context 8192 で Qwen（4096）より長い会話が入る |
+| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、Qwen と同じく context 32768 で使う |
 
 ### 別ホストの推論モデル（v0.13.0）
 
-`config/host_models.json` の `endpoint` で、ほかの PC の llama.cpp や OpenAI 互換サービスのモデルも推論モデルとして選べる（[remote-llm-design.md](remote-llm-design.md)）。同梱の 2 項目は、確認機（Mac）のルータに残している Ternary-Bonsai-2-27B abliterated（context 8192、思考なし）を、`llamacpp` と `openai` の 2 つの話し方で呼ぶもので、新しいモデルの採用ではない。評価は接続（一覧、補完、tool calling、検索の計画と統合、主張の検証）だけで、ローカルを Bonsai 2.5 に更新したあとも確認機のまま残して共存を確かめた。
+`config/host_models.json` の `endpoint` で、ほかの PC の llama.cpp や OpenAI 互換サービスのモデルも推論モデルとして選べる（[remote-llm-design.md](remote-llm-design.md)）。同梱の 2 項目は、確認機（Mac）のルータの Ternary-Bonsai-2.5-27B abliterated（context 32768、思考なし）を、`llamacpp` と `openai` の 2 つの話し方で呼ぶもので、新しいモデルの採用ではない。評価は接続（一覧、補完、tool calling、検索の計画と統合、主張の検証）だけ。
 
 ### Qwen3.8 27B の量子化と設定
 
 - **IQ3_M に再量子化する（約 12.7GB）。** 配布されている Q4_K_S（15.6GB + mmproj）は、OS・画面・ComfyUI の常駐分と合わせると物理メモリに収まらず、ページングでほぼ止まった。設計書の想定（Q4_K_M / IQ4_XS）も同じ理由で使えない。セットアップが同じモデルを IQ3_M にして使う（元ファイルは残す）。
 - **GPU に置く層は 0.45（29 / 64 層）。** この iGPU では Vulkan が確保できる量に上限があり、ComfyUI が一度生成すると ROCm ランタイムが約 2GB を持ち続けるため。
 - **読み込みは mmap。** 既定の読み込みでは CPU 側の重みが pinned メモリに置かれ、共有メモリの iGPU では `ErrorOutOfDeviceMemory` になった。
-- **context 4096、思考は既定でオフ、temperature 0.4。** タグの整形に長い文脈は要らず、思考トークンを足すと時間だけかかる。思考はチャットタブの思考モードだけで使う。
+- **context 32768、思考は既定でオフ、temperature 0.4。** 初期版はタグ整形向けに 4096 だったが、チャット・検索の計画・cirka で長い文脈を扱えるよう 32768 に引き上げた（GGUF の学習上限は 262,144。qwen35 のハイブリッド線形 Attention 構造により KV キャッシュの増加を抑えられる）。思考はチャットタブの思考モードだけで使う。
 - **repeat-penalty 1.1。** LM Studio の既定と同じ値。これが無いと、ルータで動かした最初の SDXL の実行で negative のタグを `max_tokens` まで並べ続け、JSON が閉じずに生文字列へ落ちた。
 - **公式の推奨値（思考なし: temperature 0.7、top-p 0.8、presence-penalty 1.5）は採らなかった。** タグの JSON を安定させる上の値を優先した（v0.12.0 で再確認）。
 - **生成速度（この端末）:** LM Studio では約 0.9〜1.5 トークン/秒、v0.11.0 の llama.cpp ルータでは約 2.0 トークン/秒。チャットタブの各呼び出しの量は、この速さではなく context で決める。
@@ -56,27 +56,34 @@
 | モデル | 採否 | 役割 | 理由（この端末の実測） |
 |---|---|---|---|
 | Qwen3.8 27B abliterated | 計画だけ採用 | 検索意図に分ける | 指定どおり最初の処理だけ担当。ロード中は空きメモリが 0.1〜0.8GB まで減り reader が載らないため、計画のあと unload する（ロード約 2 分） |
-| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 批評・統合（代理リーダー） | 6.8GB で 27B 系の品質。計画・批評・統合の検証に合格（起動 7.0 秒、10.1 tok/s、ウォーム時 11.7 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
-| Ternary-Bonsai-8B（PQ2_0） | 採用 | reader（最大 3 体） | ツール呼び出しと事実カードの検証に合格。2.9GB で、代理 27B を除いた空きに 3 体入る（33.6 tok/s） |
-| Bonsai-4B（1-bit） | 採用 | フィルタ | 関係あり / なしの判定に合格。1.4GB、42.8 tok/s と最も軽い。抽出や回答には使わない |
-| Qwen3-1.7B-heretic（Q4_K_M） | 採用 | ルータ（検索の要否、検索語の書き換え） | 要る / 要らないの両方を正しく判定。起動 1.8 秒、69.6 tok/s。フィルタと reader の予備も兼ねる |
-| Qwen3.5-4B-heretic（Q4_K_M） | 予備 | reader・ルータ・批評・統合の 2〜3 番手 | 全タスクに合格したが、3.5GB と重く 23.8 tok/s と遅い |
-| Ternary-Bonsai-2.5-27B（通常版） | 予備 | 批評・統合の 2 番手 | 全タスクに合格（6.6GB、9.4 tok/s、ウォーム時 11.7 tok/s）。abliterated 版の方が拒否されにくいため 2 番手。abliterated 版の起動に失敗すると自動でこちらを使う |
-| Bonsai-8B（1-bit） | 予備（原則不採用） | reader の 3 番手 | reader の検証に合格し、速度は Ternary 8B と同じで 1.9GB と軽い。「同じ帯域なら Ternary 8B が上」という方針で順位を下げた（品質差はこの端末では比べていない） |
+| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 批評・統合（代理リーダー） | context 32768 で 8.4GB（8192 時は 6.8GB）。計画・批評・統合の検証に合格（起動 8.5 秒、10.9 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
+| Ternary-Bonsai-8B（PQ2_0） | 採用 | reader（最大 3 体） | ツール呼び出しと事実カードの検証に合格。context 8192 で 3.6GB（4096 時は 2.9GB）、37.8 tok/s。空きメモリから同時起動数を自動調整する |
+| Bonsai-4B（1-bit） | 採用 | フィルタ | 関係あり / なしの判定に合格。context 8192 で 2.0GB、47.6 tok/s と軽い。抽出や回答には使わない |
+| Qwen3-1.7B-heretic（Q4_K_M） | 採用 | ルータ（検索の要否、検索語の書き換え） | 要る / 要らないの両方を正しく判定。context 8192 で 2.4GB、起動 1.8 秒、68.5 tok/s。フィルタと reader の予備も兼ねる |
+| Qwen3.5-4B-heretic（Q4_K_M） | 予備 | reader・ルータ・批評・統合の 2〜3 番手 | 全タスクに合格したが、context 8192 で 3.6GB と重く 24.9 tok/s と遅い |
+| Ternary-Bonsai-2.5-27B（通常版） | 予備 | 批評・統合の 2 番手 | context 32768 で全タスクに合格（8.3GB、10.3 tok/s）。abliterated 版の方が拒否されにくいため 2 番手。abliterated 版の起動に失敗すると自動でこちらを使う |
+| Bonsai-8B（1-bit） | 予備（原則不採用） | reader の 3 番手 | reader の検証に合格（context 8192 で 2.5GB、29.1 tok/s）。「同じ帯域なら Ternary 8B が上」という方針で順位を下げた（品質差はこの端末では比べていない） |
 | Qwen3-0.6B-heretic（Q8_0） | 予備（最後） | フィルタ・ルータの最後 | 旧形式のルータの判定に不合格（分類の精度が足りない）。v0.5.0 のルータ形式には合格したのでルータの 3 番手。フィルタも合格 |
 
-検証の実測（`scripts\probe-bonsai.ps1`、`prism-b12232-f702476`、Vulkan、すべての層を GPU）:
+検証の実測（`scripts\probe-bonsai.ps1`、`prism-b12232-f702476`、Vulkan、すべての層を GPU。大型 27B は context 32768、検索用小型モデルは context 8192）:
 
-| モデル | 起動 | メモリ | 生成速度 | 合格したタスク |
-|---|---|---|---|---|
-| Ternary-Bonsai-8B PQ2_0 | 3.4 s | 2,943 MB | 33.6 tok/s | plan, worker, critique, synthesize |
-| Bonsai-8B Q1_0 | 6.6 s | 1,975 MB | 28.0 tok/s | worker |
-| Bonsai-4B Q1_0 | 1.8 s | 1,366 MB | 42.8 tok/s | filter |
-| Ternary-Bonsai-2.5-27B PTQ1_0 | 10.5 s | 6,551 MB | 9.4 tok/s | plan, worker, critique, synthesize |
-| Ternary-Bonsai-2.5-27B abliterated PTQ1_0 | 7.0 s | 6,809 MB | 10.1 tok/s | plan, critique, synthesize |
-| Qwen3.5-4B-heretic Q4_K_M | 4.4 s | 3,533 MB | 23.8 tok/s | route, plan, worker, critique, synthesize |
-| Qwen3-1.7B-heretic Q4_K_M | 1.8 s | 1,965 MB | 69.6 tok/s | route, filter, worker |
-| Qwen3-0.6B-heretic Q8_0 | 1.8 s | 1,360 MB | 118.1 tok/s | route, filter |
+| モデル | context | 起動 | メモリ | 生成速度 | 合格したタスク |
+|---|---|---|---|---|---|
+| Ternary-Bonsai-8B PQ2_0 | 8192 | 2.3 s | 3,629 MB | 37.8 tok/s | plan, worker, critique, synthesize |
+| Bonsai-8B Q1_0 | 8192 | 2.9 s | 2,520 MB | 29.1 tok/s | worker |
+| Bonsai-4B Q1_0 | 8192 | 1.3 s | 2,018 MB | 47.6 tok/s | filter |
+| Ternary-Bonsai-2.5-27B PTQ1_0 | 32768 | 8.5 s | 8,311 MB | 10.3 tok/s | plan, worker, critique, synthesize |
+| Ternary-Bonsai-2.5-27B abliterated PTQ1_0 | 32768 | 8.5 s | 8,395 MB | 10.9 tok/s | plan, critique, synthesize |
+| Qwen3.5-4B-heretic Q4_K_M | 8192 | 3.4 s | 3,638 MB | 24.9 tok/s | route, plan, worker, critique, synthesize（注: 初回 `synthesize` はサンプリング揺らぎで NG、単独再計測 3.6 s / 3,677 MB / 22.8 tok/s で OK） |
+| Qwen3-1.7B-heretic Q4_K_M | 8192 | 1.8 s | 2,384 MB | 68.5 tok/s | route, filter, worker |
+| Qwen3-0.6B-heretic Q8_0 | 8192 | 1.8 s | 1,812 MB | 115.2 tok/s | route, filter |
+
+確認機（Apple M4・24GB・macOS、`prism-b12232-f702476`、Metal、すべての層を GPU）での 32k / 8k 実測（`python -m furry_agent.bonsai_probe`）:
+
+| モデル | context | 起動 | メモリ | 生成速度 | 合格したタスク |
+|---|---|---|---|---|---|
+| Ternary-Bonsai-2.5-27B abliterated PTQ1_0 | 32768 | 6.1 s | 7,118 MB | 7.8 tok/s | plan, critique, synthesize |
+| Qwen3-1.7B-heretic Q4_K_M | 8192 | 1.1 s | 3,127 MB | 64.8 tok/s | route, filter, worker（単独再計測。27B 終了直後の連続実行では macOS のページ回収と重なり `mem_mb=1` となった） |
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。

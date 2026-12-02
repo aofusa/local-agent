@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
+
+- コンテキストサイズの拡大:
+  - 推論モデル（`config/host_models.json` の `qwen3.8-27b-abliterated`、`bonsai-2.5-27b-abliterated`、`mac-bonsai-2.5-27b-abliterated`、`mac-bonsai-2.5-27b-openai`、`config/llm_model.json`、`LLM_CONTEXT`、`BONSAI_LEADER_CTX`）の既定コンテキストを `32768` に引き上げた（旧 Qwen `4096` / Bonsai `8192`）。
+  - 検索用の小型モデル（reader・フィルタ・ルータの `BONSAI_CTX`、`LlamaServer.ctx`）の既定コンテキストを `8192` に引き上げた（旧 `4096`）。
+  - `bonsai_probe` の大型モデルの検証も `max(settings.ctx, LEADER_CTX)` で `32768` を使うようにした。
+- 32k / 8k に合わせた派生トークン・文字数予算の引き上げ:
+  - ホスト側（`.env.example` / `src/furry_agent/`）: `CHAT_THINK_TOKENS` (`8192`)、`CHAT_TOKENS` / `CHAT_ANSWER_MIN` (`4096 / 1024`)、`CHAT_HISTORY_CHARS` (`12000`)、`CHAT_THINK_RESERVE` (`512`)、`SEARCH_PAGE_TEXT_CHARS` (`8000`)、`BONSAI_PAGE_CHARS` (`2400`)、`BONSAI_PAGE_KEEP_CHARS` (`6000`)、`SEARCH_PLAN_TOKENS` / `_THINK` (`800 / 1500`)、`SEARCH_CARD_TOKENS` (`1400`)、`SEARCH_CRITIQUE_TOKENS` (`2000`)、`SEARCH_SYNTH_TOKENS` / `_THINK` / `SEARCH_SYNTH_ANSWER_MIN` (`3072 / 4096 / 1536`)、`CLAIM_QUOTE_CHARS` (`800`)、`CLAIM_EXTRACT_TOKENS` / `CLAIM_VERIFY_TOKENS` (`2400 / 4096`)、`CLAIM_AUDIT_MAX` (`48`)、`WRITE_*` (`3072 / 8192 / 2048 / 3072`, `16 / 4000 / 6000`)、`CODE_*` (`8192 / 2048`, `8000 / 3000 / 4000`)、`SANDBOX_TAIL_BYTES` (`16384`)、`CONTROLLER_*` (`1024 / 3000 / 1500`)、`CODER_MAX_TOKENS` / `CODER_MIN_ROOM` (`4096 / 512`)。固定の安全制約（Docker サンドボックス上限・主張検証の 20 字門・参照画像 4 枚・ComfyUI ワークフロー構造）は維持した。
+  - `cirka`（`client/`）: 応答予約 `4096` トークン、ツール結果クリップ上限 `24 KiB`、プロジェクト規則上限 `2400` トークン、`compact` 要約上限 `1200` トークン / 抜粋 `800` 文字、直接ツール出力表示 `6000` 文字へ引き上げた。
+- `cirka 0.5.0`（`client/Cargo.toml` を `0.4.1` → `0.5.0` へ更新）:
+  - `max_turns` の既定値を `40` から `0`（無制限）へ変更。正の整数を設定したときだけ上限を適用し、`0` を明示すると設定ファイルの制限を上書きして無制限にできる。従来の `1..=200` クランプを外し、任意の非負整数（`u32`）を受け付ける。
+  - 環境変数 `CIRKA_MAX_TURNS` を追加（優先順位: 既定 < ユーザー設定 < プロジェクト設定 < 環境変数 < `--max-turns`）。
+  - `/status` は `max_turns == 0` を「無制限」と表示し、`cirka config get / show` は設定値どおり `0` を出力する。
+- 計測と確認（2026-12-02、`prism-b12232-f702476`）:
+  - Windows（ROG Ally X・Radeon 890M・共有 24GB、Vulkan）: `probe-bonsai.ps1` で 8 モデルすべてを更新（`bonsai-2.5-27b-abliterated` 32k: 起動 8.5 秒・8,395 MB・10.9 tok/s、`ternary-8b` 8k: 起動 2.3 秒・3,629 MB・37.8 tok/s、`bonsai-4b` 8k: 2,018 MB・47.6 tok/s、`qwen3-1.7b-heretic` 8k: 2,384 MB・68.5 tok/s、`qwen3.5-4b-heretic` 8k は初回 `synthesize` のサンプリング揺らぎを単独再検証し合格）。実機 E2E で `/coder/health`・`/models`（4 項目とも `context: 32768`）、チャット（`n_ctx_slot = 32768`）、Tor 検索（Qwen 32k 計画 → unload → Bonsai-4B / Ternary-8B 8k → Bonsai 2.5 32k 代理リーダー、主張検証・後始末まで）、`cirka 0.5.0`（CLI / `CIRKA_MAX_TURNS` / `/status` 無制限・数値表示 / `-p` 無制限完走・`--max-turns 1` 停止）、画像タブ SDXL（`split mode=json` → eject 確認 → PNG 保存）を確認。
+  - macOS（Apple M4・24GB、Metal）: `setup-llm.sh` でプリセットを 32k へ再生成し、`bonsai_probe` で `bonsai-2.5-27b-abliterated`（32k: 起動 6.1 秒・7,118 MB・7.8 tok/s）と `qwen3-1.7b-heretic`（8k: 単独再計測 起動 1.1 秒・3,127 MB・64.8 tok/s）を更新。実機 E2E で `/coder/health`・`/models`（`context: 32768`）、`/chat`、Tor 検索（Bonsai 2.5 32k + Qwen3-1.7B 8k、`n_ctx_slot = 32768 / 8192` をログで確認）、macOS 版 `cirka 0.5.0`（CLI / PTY `/status` / `-p` 無制限完走・`--max-turns 1` 停止）を確認。
+  - Windows ↔ Mac リモート接続（一時 SSH ポート転送 `127.0.0.1:18090` → Mac `:8080`）: Windows の `GET /models` で 4 推論モデルすべてが `context: 32768`・利用可能になり、`mac-bonsai-2.5-27b-abliterated` のチャットと Windows 版 `cirka 0.5.0` → `mac-bonsai-2.5-27b-openai` のツール実行が Windows 側ルータ未ロードのまま完了することを確認（確認後に両機のサービスと転送を停止）。
+  - テスト: Windows で `uv run pytest` 780 件通過（2 skipped）、`cargo test` 85 件通過、`cargo clippy --all-targets -- -D warnings` 警告なし。Mac で `cargo test` 86 件通過、`cargo clippy` 警告なし（Mac の pytest は既存の壁時計 0.001s テスト 2 件のみ環境速度起因で失敗、テンプレート整合は Mac の `LLM_MODEL=bonsai-2.5-27b-abliterated` 指定で 110 件通過）。
+
 ## v0.14.2 — 確認機（Mac）の Bonsai 2.5 27B への更新
 
 - 確認機（macOS、Apple M4・24GB）の Bonsai 2 27B abliterated を、Windows と同じ `bonsai-2.5-27b-abliterated`（`AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`、PTQ1_0）と PrismML の llama.cpp `prism-b12232-f702476`（macOS arm64、Metal）に替えた（`docs/models.md`）。

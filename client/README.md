@@ -125,7 +125,7 @@ Claude Code に倣った画面です。
 1. 既定値
 2. ユーザー設定: Windows は `%APPDATA%\cirka\config.toml`、macOS / Linux は `$XDG_CONFIG_HOME/cirka/config.toml`（なければ `~/.config/cirka/config.toml`）
 3. プロジェクト設定: `<作業ディレクトリ>/.cirka/config.toml`
-4. 環境変数: `CIRKA_HOST`、`CIRKA_MODE`、`CIRKA_PERMISSION`、`CIRKA_AUTH_HEADER`、`CIRKA_IDLE_TIMEOUT_S`、`CIRKA_INFERENCE_MODEL`、`CIRKA_IMAGE_MODEL`
+4. 環境変数: `CIRKA_HOST`、`CIRKA_MODE`、`CIRKA_PERMISSION`、`CIRKA_MAX_TURNS`、`CIRKA_AUTH_HEADER`、`CIRKA_IDLE_TIMEOUT_S`、`CIRKA_INFERENCE_MODEL`、`CIRKA_IMAGE_MODEL`
 5. コマンドライン: `--host`、`--mode`、`--permission`、`--max-turns`
 
 | キー | 既定 | 内容 |
@@ -134,7 +134,7 @@ Claude Code に倣った画面です。
 | `mode` | `auto` | `fast` / `think` / `auto`。ホストの思考トークンの使い方 |
 | `permission` | `auto` | `auto` / `default` / `accept-edits` / `plan` / `bypass` |
 | `shell` | `auto` | `auto` / `pwsh` / `powershell` / `cmd` / `bash` / `sh` |
-| `max_turns` | `40` | 1 つの依頼で回すモデルのターン数の上限 |
+| `max_turns` | `0` | 1 つの依頼で回すモデルのターン数の上限（`0` = 無制限、正の整数を設定したときだけ制限） |
 | `locale` | `ja` | 応答の言語（利用者が別の言語で書けばそれに合わせる） |
 | `auth_header` | 空 | `Name: value`。設定すると全リクエストに付ける（ホストに認証はまだ無く、差し込み口だけ） |
 | `idle_timeout_s` | `1200` | **何も返ってこない時間の上限（秒）**。下の「タイムアウト」 |
@@ -171,7 +171,7 @@ cirka は「何も返ってこない時間」だけで打ち切ります。何�
 
 ## 注意
 
-- ホストの 27B は context 4096 トークンです。cirka は毎ターン、規則・環境・タスク一覧・会話をこの窓に収めます（古いツール結果は 1 行の要約にし、さらに溢れたら古いやり取りから省きます）。依頼は小さく区切ってください。`/compact` で会話を要約できます。
+- ホストの 27B は既定 context 32768 トークンです。cirka は毎ターン、規則・環境・タスク一覧・会話をこの窓に収めます（古いツール結果は 1 行の要約にし、さらに溢れたら古いやり取りから省きます）。`max_turns` は既定で無制限（`0`）ですが、長時間の連続実行を区切りたいときは `--max-turns` や `CIRKA_MAX_TURNS` を設定し、文脈が詰まってきたら `/compact` で要約できます。
 - ホストの処理は画像タブ・チャットタブと共有のロックで 1 つずつ進みます。ほかの処理が動いているあいだ、cirka は「待っています」と表示して待ちます。
 - 認証はありません。読んだファイルの断片とコマンドの出力が LAN 上のホストへ送られます。信頼できるネットワークだけで使ってください。
 - `bash` は OS のサンドボックスなしで、この PC の上で動きます。既定の auto では確認なしで実行するので、信頼できないリポジトリでは `/default` か `/plan` にしてください。
