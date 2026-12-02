@@ -18,6 +18,14 @@
   - macOS（Apple M4・24GB、Metal）: `setup-llm.sh` でプリセットを 32k へ再生成し、`bonsai_probe` で `bonsai-2.5-27b-abliterated`（32k: 起動 6.1 秒・7,118 MB・7.8 tok/s）と `qwen3-1.7b-heretic`（8k: 単独再計測 起動 1.1 秒・3,127 MB・64.8 tok/s）を更新。実機 E2E で `/coder/health`・`/models`（`context: 32768`）、`/chat`、Tor 検索（Bonsai 2.5 32k + Qwen3-1.7B 8k、`n_ctx_slot = 32768 / 8192` をログで確認）、macOS 版 `cirka 0.5.0`（CLI / PTY `/status` / `-p` 無制限完走・`--max-turns 1` 停止）を確認。
   - Windows ↔ Mac リモート接続（一時 SSH ポート転送 `127.0.0.1:18090` → Mac `:8080`）: Windows の `GET /models` で 4 推論モデルすべてが `context: 32768`・利用可能になり、`mac-bonsai-2.5-27b-abliterated` のチャットと Windows 版 `cirka 0.5.0` → `mac-bonsai-2.5-27b-openai` のツール実行が Windows 側ルータ未ロードのまま完了することを確認（確認後に両機のサービスと転送を停止）。
   - テスト: Windows で `uv run pytest` 780 件通過（2 skipped）、`cargo test` 85 件通過、`cargo clippy --all-targets -- -D warnings` 警告なし。Mac で `cargo test` 86 件通過、`cargo clippy` 警告なし（Mac の pytest は既存の壁時計 0.001s テスト 2 件のみ環境速度起因で失敗、テンプレート整合は Mac の `LLM_MODEL=bonsai-2.5-27b-abliterated` 指定で 110 件通過）。
+- `cirka` の自律コーディング信頼性改善と `/coder/turn` プリセット尊重（2026-12-03）:
+  - ホスト側 `POST /coder/turn`（`src/furry_agent/coder_gate.py`）と `cirka`（`client/src/host.rs`）: `temperature` を省略可能（既定 `None`）にしてルータのモデル別プリセットを尊重。ループブロック後の回復ターン用に llama.cpp 専用の任意パラメータ `repeat_penalty` / `repeat_last_n` を追加（通常ターンと汎用 OpenAI 互換リモート先では送信しない）。
+  - ループ遮断・回復と KV キャッシュ保護（`client/src/agent.rs`、`client/src/context.rs`、`client/src/tools/fs.rs`、`client/src/tools/todo.rs`）: `StopReason::LoopDetected`、同一/周期/`web_search`/正規化 `bash` スケルトン/高類似クラスタのハードブロック、ブロック直後の回復ターン（`repeat_penalty=1.10` / `repeat_last_n=512` / `max_tokens <= 1024` / ユーザーリダイレクト）、無変更 `write_file`/`edit_file` の拒否、`todo_write` 更新時の `messages[0]` 不変維持とインメモリ圧縮永続化（閾値 85%、単一結果 8 KiB 上限）。
+  - Windows PowerShell 対応（`client/src/platform.rs`、`client/src/tools/bash.rs`、`client/src/workspace.rs`、`client/src/context.rs`、`client/src/tools/mod.rs`）: `PYTHONUTF8=1`・`NO_COLOR=1`・`$PSStyle.OutputRendering='PlainText'`＋ANSI 除去、終了後パイプ 2 秒上限ドレイン、PowerShell 向け誤用ヒント（`/dev/null`、`<<'EOF'`、`head`/`tail`、`ls -la`、無引数 `echo`、パイプによる Traceback / 終了コード隠蔽）、OS・シェル別システムプロンプトと空きポートでの自己完結サーバ検証指針を追加。
+  - 実機検証（`veil-api` 静的ファイル配信＋echo サーバ実装・起動・HTTP 動作確認タスク、`prism-b12232-f702476`、Windows ROG Ally X）:
+    - ベースライン（`main` `80af064`・`bonsai-2.5-27b-abliterated`）: 失敗（26 ターン・約 28 分・`web_search` 2 回・8080 競合の無限 `curl` ループで手動中断）。
+    - 改善後最終版（`19cd02e`）: `bonsai-2.5-27b-abliterated` 3 回反復 3/3 合格（中央値 31 ターン・909 秒、範囲 28〜52 ターン・856〜2,172 秒、`web_search` 0 回）、`psmux` 実プロジェクト E2E 合格（55 ターン・1,717 秒）、`qwen3.8-27b-abliterated` 回帰検証合格（50 ターン・3,414 秒）。全 5 実行とも独立 HTTP 再検証（静的配信・echo・日本語 UTF-8・404・残存プロセス 0）を通過。
+  - テスト: `uv run pytest` 782 passed / 2 skipped、`client/` の `cargo test` 97 passed、`cargo clippy --all-targets -- -D warnings` 警告なし。
 
 ## v0.14.2 — 確認機（Mac）の Bonsai 2.5 27B への更新
 
