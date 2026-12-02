@@ -94,7 +94,9 @@ pub struct TurnRequest {
     pub messages: Vec<Msg>,
     pub tools: Vec<Value>,
     pub max_tokens: u32,
-    pub temperature: f32,
+    /// Omitted by default so the host router applies the selected model's preset sampling parameters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
     /// The catalog id picked with `/model` (absent = the host's default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inference_model: Option<String>,
@@ -528,11 +530,15 @@ mod tests {
 
     #[test]
     fn turn_body_carries_the_picked_model_only_when_set() {
-        let mut r = TurnRequest { mode: "fast".into(), messages: vec![], tools: vec![], max_tokens: 10, temperature: 0.2,
+        let mut r = TurnRequest { mode: "fast".into(), messages: vec![], tools: vec![], max_tokens: 10, temperature: None,
                                   inference_model: None };
-        assert!(serde_json::to_value(&r).unwrap().get("inference_model").is_none());
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v.get("inference_model").is_none() && v.get("temperature").is_none());
         r.inference_model = Some("bonsai-2.5-27b-abliterated".into());
-        assert_eq!(serde_json::to_value(&r).unwrap()["inference_model"], "bonsai-2.5-27b-abliterated");
+        r.temperature = Some(0.2);
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["inference_model"], "bonsai-2.5-27b-abliterated");
+        assert!(v["temperature"].as_f64().is_some());
     }
 
     #[test]

@@ -14,7 +14,7 @@ const RULE_FILE_MAX: usize = 16 * 1024;
 pub fn system_prompt(locale: &str, permission: Permission, shell: ShellKind) -> String {
     let shell_rule = match shell {
         ShellKind::Pwsh | ShellKind::Powershell => {
-            "- The bash tool runs Windows PowerShell (pwsh). Never use POSIX-only idioms (/dev/null, head, tail, ls -la, bare echo); use $null, Select-Object -First/-Last, Get-ChildItem, or python."
+            "- The bash tool runs Windows PowerShell (pwsh). Never use POSIX-only idioms (/dev/null, <<EOF heredocs, head, tail, ls -la, bare echo); use $null, @'...'@ | python -, Select-Object -First/-Last, Get-ChildItem, or python -c."
         }
         ShellKind::Cmd => "- The bash tool runs Windows cmd.exe; use cmd-compatible syntax or python.",
         _ => "- The bash tool runs a POSIX shell (sh/bash).",
@@ -36,6 +36,7 @@ Ignore unrelated subprojects.\n\
 - Check local tools and installed packages via bash FIRST (e.g. `pip show`, `python -c \"import ...; help(...)\"`, `--help`) \
 before calling web_search. web_search is slow (several minutes via Tor); use it only when local inspection cannot answer, \
 and never repeat similar searches.\n\
+- Keep API inspection brief (1-2 short commands for public signatures/docstrings), then immediately write and test the implementation.\n\
 {shell_rule}\n\
 - Each bash call runs in its own process; background jobs (`&`, `Start-Job`) die when the command exits. To verify a \
 server or daemon, run ONE self-contained command or test script that picks a free port (avoid 8080/2024/8188/3000), \
@@ -130,7 +131,7 @@ fn compressed(call_name: &str, call_summary: &str, content: &str, preview_chars:
 pub fn fit_history(history: &[Msg], budget: usize) -> (Vec<Msg>, Fit) {
     let mut msgs = history.to_vec();
     let mut fit = Fit::default();
-    if total_tokens(&msgs) > budget * 7 / 10 {
+    if total_tokens(&msgs) > budget * 85 / 100 {
         let calls: HashMap<String, (String, String)> = msgs
             .iter()
             .flat_map(|m| m.tool_calls.iter())

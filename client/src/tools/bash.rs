@@ -103,6 +103,9 @@ fn shell_hint(shell: ShellKind, stdout: &str, stderr: &str) -> Option<&'static s
     if combined.contains("\\dev\\null") || combined.contains("/dev/null") {
         return Some("ヒント: 現在のシェルは PowerShell です。/dev/null ではなく $null（例: 2>$null）を使ってください。");
     }
+    if combined.contains("ParserError") && (combined.contains("<<") || combined.contains("'<'")) {
+        return Some("ヒント: PowerShell では <<'EOF' 形式のヒアドキュメントは使えません。@' ... '@ | python - または python -c を使ってください。");
+    }
     if combined.contains("'head'") || combined.contains("'tail'") {
         return Some("ヒント: 現在のシェルは PowerShell です。head/tail は無いため Select-Object -First / -Last や read_file を使ってください。");
     }
@@ -307,6 +310,7 @@ mod tests {
     #[test]
     fn powershell_hints_cover_common_posix_mistakes() {
         assert!(shell_hint(ShellKind::Pwsh, "", "Could not find a part of the path 'C:\\dev\\null'.").is_some());
+        assert!(shell_hint(ShellKind::Pwsh, "", "ParserError: python - <<'EOF'").is_some());
         assert!(shell_hint(ShellKind::Pwsh, "", "用語 'head' は認識されません").is_some());
         assert!(shell_hint(ShellKind::Pwsh, "", "Write-Output: 必須パラメーターが不足: InputObject").is_some());
         assert!(shell_hint(ShellKind::Pwsh, "", "Get-ChildItem: パラメーター名 'la'").is_some());

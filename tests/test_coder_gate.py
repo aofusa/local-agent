@@ -274,3 +274,11 @@ async def test_health_reports_the_defaults(monkeypatch):
         body = (await client.get("/coder/health")).json()
     assert body["inference_default"] == "bonsai-2.5-27b-abliterated" and body["image_default"] == "wulver"
     assert body["model"] == "bonsai-2.5-27b-abliterated" and body["context"] == 32768
+
+
+async def test_temperature_omitted_uses_router_preset_and_explicit_is_forwarded():
+    lm = LM(_chunks({"content": "a"}), _chunks({"content": "b"}))
+    await _post(_app(lm), {"mode": "fast", "messages": MESSAGES})
+    assert "temperature" not in lm.bodies[0]
+    await _post(_app(lm), {"mode": "fast", "messages": MESSAGES, "temperature": 0.35})
+    assert lm.bodies[1]["temperature"] == pytest.approx(0.35)

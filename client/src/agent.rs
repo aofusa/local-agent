@@ -94,6 +94,10 @@ pub struct Agent<B: Brain> {
     web_search_queries: Vec<(String, u32)>,
     /// Consecutive web_search calls without any local tool call in between.
     web_search_streak: u32,
+    /// Digit-normalized bash command skeletons (skeleton, edit_epoch) to catch endless pagination/inspection loops.
+    recent_bash_skeletons: Vec<(String, u32)>,
+    /// Consecutive tool calls in edit_epoch == 0 before any file has been written/edited.
+    pre_edit_calls: u32,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
@@ -122,6 +126,8 @@ impl<B: Brain> Agent<B> {
             blocked_turn_streak: 0,
             web_search_queries: Vec::new(),
             web_search_streak: 0,
+            recent_bash_skeletons: Vec::new(),
+            pre_edit_calls: 0,
         };
         agent.set_context_window(context_window);
         agent
@@ -129,8 +135,8 @@ impl<B: Brain> Agent<B> {
 
     pub fn set_context_window(&mut self, window: u32) {
         self.context_window = window.max(2048);
-        // Scale one tool result with the context window (24 KiB at most for 32k; ~3 KiB for 4k).
-        self.tools.result_chars = ((self.context_window as usize).saturating_sub(2600) * 2).clamp(1500, 24 * 1024);
+        // Scale one tool result with the context window (8 KiB at most for 32k to avoid 150s prefill spikes; ~3 KiB for 4k).
+        self.tools.result_chars = ((self.context_window as usize).saturating_sub(2600) * 2).clamp(1500, 8 * 1024);
     }
 
     fn reply_tokens(&self) -> u32 {
@@ -177,7 +183,7 @@ impl<B: Brain> Agent<B> {
             messages,
             tools,
             max_tokens: self.reply_tokens(),
-            temperature: 0.2,
+            temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
         };
         (request, fit)
@@ -192,6 +198,8 @@ impl<B: Brain> Agent<B> {
         self.blocked_turn_streak = 0;
         self.web_search_queries.clear();
         self.web_search_streak = 0;
+        self.recent_bash_skeletons.clear();
+        self.pre_edit_calls = 0;
         self.push(Msg::user(text));
         let mut turns = 0u32;
         let reason = loop {
@@ -227,6 +235,11 @@ impl<B: Brain> Agent<B> {
         for shrink in [1.0f32, 0.6] {
             let (request, fit) = self.request(shrink);
             if fit.dropped > 0 || fit.compressed > 0 {
+                // Persist in-memory compression (when nothing was dropped) so subsequent turns keep an
+                // immutable prefix and hit llama.cpp's KV cache instead of re-compressing 1 message every turn.
+                if shrink == 1.0 && fit.compressed > 0 && fit.dropped == 0 && request.messages.len() == self.history.len() + 1 {
+                    self.history = request.messages[1..].to_vec();
+                }
                 ui.event(UiEvent::Info(format!(
                     "文脈を詰めました（古い結果の要約 {} 件、省いた発言 {} 件）",
                     fit.compressed, fit.dropped
@@ -378,6 +391,18 @@ impl<B: Brain> Agent<B> {
                 }
             }
         }
+        if call.name == "bash" {
+            if let Some(skel) = extract_bash_skeleton(&call.arguments) {
+                let same_skel = self
+                    .recent_bash_skeletons
+                    .iter()
+                    .filter(|(s, ep)| *ep == self.edit_epoch && *s == skel)
+                    .count();
+                if same_skel >= 3 {
+                    return Some("同じパターンの調査コマンドが 4 回以上繰り返されたためブロックしました（既知の情報を使って実装または別手法へ進んでください）");
+                }
+            }
+        }
         let key = self.call_key(call);
         let prior_same = self.recent_calls.iter().filter(|k| **k == key).count();
         if prior_same >= 2 {
@@ -422,7 +447,36 @@ impl<B: Brain> Agent<B> {
         if is_edit && out.ok {
             self.edit_epoch = self.edit_epoch.saturating_add(1);
             self.tool_fail_streak = (String::new(), 0);
+            self.pre_edit_calls = 0;
             return out;
+        }
+        let mut skeleton_warned = false;
+        if call.name == "bash" {
+            if let Some(skel) = extract_bash_skeleton(&call.arguments) {
+                let prior_skel = self
+                    .recent_bash_skeletons
+                    .iter()
+                    .filter(|(s, ep)| *ep == self.edit_epoch && *s == skel)
+                    .count();
+                self.recent_bash_skeletons.push((skel, self.edit_epoch));
+                if self.recent_bash_skeletons.len() > RECENT_CALL_WINDOW {
+                    self.recent_bash_skeletons.remove(0);
+                }
+                if prior_skel >= 2 && out.ok {
+                    skeleton_warned = true;
+                    out.content.push_str(
+                        "\n（同じパターンのコマンドを繰り返しています。これ以上の部分読み込みをやめ、既知の API 情報で実装・動作確認へ進んでください。次も同じパターンなら自動ブロックされます）",
+                    );
+                }
+            }
+        }
+        if self.edit_epoch == 0 && !matches!(call.name.as_str(), "todo_write" | "ask_user") {
+            self.pre_edit_calls += 1;
+            if out.ok && !skeleton_warned && self.pre_edit_calls >= 7 && self.pre_edit_calls % 2 == 1 {
+                out.content.push_str(
+                    "\n（調査が長引いています。必要な情報が揃っていれば、これ以上内部を読み続けず最小実装を作成して実行テストで確認してください）",
+                );
+            }
         }
         if out.ok {
             self.tool_fail_streak = (String::new(), 0);
@@ -480,7 +534,7 @@ commands run and their results, open items. Under 200 words, in the user's langu
             ],
             tools: vec![],
             max_tokens: self.reply_tokens().min(1200),
-            temperature: 0.2,
+            temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
         };
         self.cancel.store(false, Ordering::SeqCst);
@@ -524,6 +578,37 @@ fn query_jaccard(a: &str, b: &str) -> f32 {
     let inter = sa.intersection(&sb).count() as f32;
     let union = sa.union(&sb).count() as f32;
     inter / union
+}
+
+/// Normalize a bash command by collapsing digit runs to `#` and whitespace to single spaces,
+/// so endless pagination loops (`src[i+800:i+1600]`, `src[i+1600:i+2400]`, `-Skip 200`, `-Skip 400`) share one skeleton.
+fn extract_bash_skeleton(arguments: &str) -> Option<String> {
+    let cmd = serde_json::from_str::<serde_json::Value>(arguments.trim())
+        .ok()
+        .and_then(|v| v.get("command").and_then(|c| c.as_str()).map(String::from))?;
+    let mut out = String::with_capacity(cmd.len());
+    let mut in_digits = false;
+    let mut in_space = false;
+    for ch in cmd.trim().chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+                in_digits = true;
+            }
+            in_space = false;
+        } else if ch.is_whitespace() {
+            if !in_space && !out.is_empty() {
+                out.push(' ');
+                in_space = true;
+            }
+            in_digits = false;
+        } else {
+            out.push(ch);
+            in_digits = false;
+            in_space = false;
+        }
+    }
+    if out.len() >= 16 { Some(out) } else { None }
 }
 
 #[cfg(test)]
@@ -772,7 +857,7 @@ mod tests {
         assert_eq!(a.tools.result_chars, 2992);
         a.set_context_window(32768);
         assert_eq!(a.reply_tokens(), 4096);
-        assert_eq!(a.tools.result_chars, 24 * 1024);
+        assert_eq!(a.tools.result_chars, 8 * 1024);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -871,6 +956,31 @@ mod tests {
         // An unrelated query is allowed once streak is reset.
         let c4 = call("5", "web_search", r#"{"query":"rust tokio graceful shutdown signal"}"#);
         assert!(a.loop_block_reason(&c4).is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn bash_pagination_skeleton_loop_is_warned_then_blocked() {
+        let (mut a, dir) = agent(vec![], Permission::Auto);
+        let mk = |lo: usize, hi: usize| {
+            call(
+                &lo.to_string(),
+                "bash",
+                &format!(r#"{{"command":"python -c \"print(src[i+{lo}:i+{hi}])\" | Select-Object -First 40"}}"#),
+            )
+        };
+        let c1 = mk(800, 1600);
+        let c2 = mk(1600, 2400);
+        let c3 = mk(2400, 3200);
+        let c4 = mk(3200, 4000);
+        assert!(a.loop_block_reason(&c1).is_none());
+        a.record_and_note(&c1, ToolOutput::ok("chunk1"));
+        assert!(a.loop_block_reason(&c2).is_none());
+        a.record_and_note(&c2, ToolOutput::ok("chunk2"));
+        assert!(a.loop_block_reason(&c3).is_none());
+        let out3 = a.record_and_note(&c3, ToolOutput::ok("chunk3"));
+        assert!(out3.content.contains("同じパターンのコマンドを繰り返しています"));
+        assert!(a.loop_block_reason(&c4).is_some());
         std::fs::remove_dir_all(dir).ok();
     }
 
