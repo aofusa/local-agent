@@ -98,6 +98,8 @@ pub struct Agent<B: Brain> {
     recent_bash_skeletons: Vec<(String, u32)>,
     /// Consecutive tool calls in edit_epoch == 0 before any file has been written/edited.
     pre_edit_calls: u32,
+    /// Number of user-redirect course-correction messages injected in the current edit_epoch.
+    redirects_in_epoch: u32,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
@@ -128,6 +130,7 @@ impl<B: Brain> Agent<B> {
             web_search_streak: 0,
             recent_bash_skeletons: Vec::new(),
             pre_edit_calls: 0,
+            redirects_in_epoch: 0,
         };
         agent.set_context_window(context_window);
         agent
@@ -203,6 +206,7 @@ impl<B: Brain> Agent<B> {
         self.web_search_streak = 0;
         self.recent_bash_skeletons.clear();
         self.pre_edit_calls = 0;
+        self.redirects_in_epoch = 0;
         self.push(Msg::user(text));
         let mut turns = 0u32;
         let reason = loop {
@@ -267,6 +271,7 @@ impl<B: Brain> Agent<B> {
     async fn run_calls(&mut self, calls: &[ToolCall], ui: &mut dyn Frontend) -> Option<StopReason> {
         let mut stop: Option<StopReason> = None;
         let mut blocked_in_turn = 0usize;
+        let mut ok_in_turn = 0usize;
         for call in calls {
             if stop.is_some() || self.cancel.load(Ordering::SeqCst) {
                 let why = if stop == Some(StopReason::PermissionDenied) { "利用者が依頼を止めたため" } else { "中断のため" };
@@ -306,12 +311,16 @@ impl<B: Brain> Agent<B> {
                 }
             };
             let out = self.record_and_note(call, out);
+            if out.ok {
+                ok_in_turn += 1;
+            }
             ui.event(UiEvent::ToolEnd { name: call.name.clone(), ok: out.ok, content: out.content.clone() });
             self.push(Msg::tool(&call.id, out.content));
         }
-        if blocked_in_turn == calls.len() && !calls.is_empty() {
+        if blocked_in_turn > 0 && ok_in_turn == 0 && !calls.is_empty() {
             self.blocked_turn_streak += 1;
-            if self.blocked_turn_streak == 1 {
+            if self.blocked_turn_streak == 1 && self.redirects_in_epoch < 2 {
+                self.redirects_in_epoch += 1;
                 self.push(Msg::user(
                     "直前の呼び出しは反復のためブロックされました。未完了のタスクを確認し、同じコマンドを繰り返さず別のツールまたは別のコマンドで次の工程（実装・修正・または動作確認）へ進んでください。",
                 ));
@@ -321,7 +330,7 @@ impl<B: Brain> Agent<B> {
                     "同じ呼び出し（または反復サイクル）が連続してブロックされました".into(),
                 ));
             }
-        } else {
+        } else if ok_in_turn > 0 {
             self.blocked_turn_streak = 0;
         }
         if self.cancel.load(Ordering::SeqCst) && stop.is_none() {
@@ -419,11 +428,11 @@ impl<B: Brain> Agent<B> {
                         .iter()
                         .filter(|(s, ep)| *ep == self.edit_epoch && s.len() >= 24 && query_jaccard(s, &skel) >= 0.72)
                         .count();
-                    if similar_skel >= 3 {
+                    if similar_skel >= 5 {
                         return Some(if self.edit_epoch == 0 {
-                            "類似した調査コマンドが 4 回以上繰り返されたためブロックしました（追加の調査をやめ、既知の情報で write_file / edit_file による実装へ進んでください）"
+                            "類似した調査コマンドが 6 回以上繰り返されたためブロックしました（追加の調査をやめ、既知の情報で write_file / edit_file による実装へ進んでください）"
                         } else {
-                            "類似したコマンドが 4 回以上繰り返されたためブロックしました（別の検証方法またはコード修正に切り替えてください）"
+                            "類似したコマンドが 6 回以上繰り返されたためブロックしました（別の検証方法またはコード修正に切り替えてください）"
                         });
                     }
                 }
@@ -474,10 +483,11 @@ impl<B: Brain> Agent<B> {
             self.edit_epoch = self.edit_epoch.saturating_add(1);
             self.tool_fail_streak = (String::new(), 0);
             self.pre_edit_calls = 0;
+            self.redirects_in_epoch = 0;
             return out;
         }
         let mut skeleton_warned = false;
-        if call.name == "bash" {
+        if call.name == "bash" && out.ok {
             if let Some(skel) = extract_bash_skeleton(&call.arguments) {
                 let prior_skel = self
                     .recent_bash_skeletons
@@ -496,7 +506,7 @@ impl<B: Brain> Agent<B> {
                 if self.recent_bash_skeletons.len() > RECENT_CALL_WINDOW {
                     self.recent_bash_skeletons.remove(0);
                 }
-                if (prior_skel >= 1 || prior_sim >= 2) && out.ok {
+                if prior_skel >= 1 || prior_sim >= 4 {
                     skeleton_warned = true;
                     out.content.push_str(
                         "\n（同じ／類似パターンのコマンドを繰り返しています。これ以上の部分読み込みをやめ、既知の API 情報で write_file / edit_file による実装・動作確認へ進んでください。次も同じパターンなら自動ブロックされます）",
@@ -1126,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn bash_high_similarity_inspection_cluster_blocks_on_fourth_and_resets_after_edit() {
+    fn bash_high_similarity_inspection_cluster_blocks_on_sixth_and_ignores_failures() {
         let (mut a, dir) = agent(vec![], Permission::Auto);
         let mk = |cls: &str| {
             call(
@@ -1135,24 +1145,54 @@ mod tests {
                 &format!(r#"{{"command":"python -c \"import veil, inspect; print(inspect.getsource(veil.{cls})[:2000])\""}}"#),
             )
         };
-        for (i, cls) in ["App", "Request", "Response"].iter().enumerate() {
+        // Failed bash calls must not consume the similarity inspection budget.
+        a.record_and_note(&mk("__init__"), ToolOutput::err("TypeError"));
+        for (i, cls) in ["App", "Request", "Response", "FileResponse", "Route"].iter().enumerate() {
             let c = mk(cls);
             assert!(a.loop_block_reason(&c).is_none(), "cls={cls}");
             let out = a.record_and_note(&c, ToolOutput::ok("src"));
-            if i == 2 {
+            if i == 4 {
                 assert!(out.content.contains("繰り返しています"));
             }
         }
-        // 4th similar inspection call in the same edit_epoch is blocked before SSM lock-in.
-        assert!(a.loop_block_reason(&mk("Route")).is_some());
+        // 6th similar successful inspection call in the same edit_epoch is blocked.
+        assert!(a.loop_block_reason(&mk("Listener")).is_some());
         // Writing a file bumps edit_epoch and resets the bash budget.
         a.record_and_note(&call("w", "write_file", r#"{"path":"server.py","content":"import veil\n"}"#), ToolOutput::ok("ok"));
-        assert!(a.loop_block_reason(&mk("Route")).is_none());
+        assert!(a.loop_block_reason(&mk("Listener")).is_none());
         // Distinct top-level single-quoted scripts are never collapsed together.
         assert_ne!(
             extract_bash_skeleton(r#"{"command":"python -c 'print(123)'"}"#),
             extract_bash_skeleton(r#"{"command":"python -c 'import os; print(os.getcwd())'"}"#)
         );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn mixed_blocked_and_failed_turn_keeps_blocked_streak_and_caps_redirects() {
+        let bad = || call("1", "read_file", r#"{"path":"missing.rs"}"#);
+        let outside = || call("2", "read_file", r#"{"path":"../outside.rs"}"#);
+        let (mut a, dir) = agent(
+            vec![
+                tools_reply(vec![bad()]),
+                tools_reply(vec![bad()]),
+                // 3rd bad is blocked, paired with outside-workspace failure -> zero ok calls -> streak=1, redirect #1.
+                tools_reply(vec![bad(), outside()]),
+                // 4th turn: blocked + outside error -> streak=2 (must NOT reset to 0!), repeat_penalty stays active.
+                tools_reply(vec![bad(), outside()]),
+                // 5th turn: blocked + outside error -> streak=3 -> LoopDetected.
+                tools_reply(vec![bad(), outside()]),
+            ],
+            Permission::Default,
+        );
+        a.max_turns = 0;
+        let mut ui = ScriptedUi::default();
+        let stop = a.run("x", &mut ui).await;
+        assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        assert_eq!(a.brain.requests[3].repeat_penalty, Some(1.15));
+        assert_eq!(a.brain.requests[4].repeat_penalty, Some(1.15));
+        let redirects = a.history.iter().filter(|m| m.role == "user" && m.content.contains("反復のためブロック")).count();
+        assert_eq!(redirects, 1);
         std::fs::remove_dir_all(dir).ok();
     }
 
