@@ -75,7 +75,7 @@ pub fn schemas(remote: bool) -> Vec<Value> {
         json!({"name": "write_file", "description": "Create a file, or replace a file you have read.",
                "parameters": {"type": "object", "properties": {"path": s("string"), "content": s("string")},
                               "required": ["path", "content"]}}),
-        json!({"name": "bash", "description": "Run a shell command in the workspace (build, test, git). timeout_s: seconds without any output before it is stopped.",
+        json!({"name": "bash", "description": "Run a shell command in the workspace (isolated process per call; pwsh on Windows, sh on Unix). timeout_s: idle seconds before stop.",
                "parameters": {"type": "object", "properties": {"command": s("string"), "timeout_s": s("integer"), "cwd": s("string")},
                               "required": ["command"]}}),
         json!({"name": "todo_write", "description": "Replace the task list. status: pending|in_progress|done|blocked.",
@@ -87,7 +87,7 @@ pub fn schemas(remote: bool) -> Vec<Value> {
                               "required": ["question"]}}),
     ];
     if remote {
-        tools.push(json!({"name": "web_search", "description": "Search the web (host, through Tor). Returns an answer with sources.",
+        tools.push(json!({"name": "web_search", "description": "Slow Tor web search (several minutes). Check local packages/files via bash first; use only when local info is insufficient.",
                           "parameters": {"type": "object", "properties": {"query": s("string")}, "required": ["query"]}}));
         tools.push(json!({"name": "image_generate", "description": "Generate an image (host). references: [{path, role: character|pose|style|base|mask, strength}].",
                           "parameters": {"type": "object", "properties": {"prompt": s("string"), "references": {"type": "array", "items": {"type": "object",

@@ -90,6 +90,10 @@ pub struct Agent<B: Brain> {
     tool_fail_streak: (String, u32),
     /// Consecutive turns where every tool call was blocked by the loop guard.
     blocked_turn_streak: u32,
+    /// Prior web_search queries (query, edit_epoch) in the current request to stop search rabbit holes.
+    web_search_queries: Vec<(String, u32)>,
+    /// Consecutive web_search calls without any local tool call in between.
+    web_search_streak: u32,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
@@ -116,6 +120,8 @@ impl<B: Brain> Agent<B> {
             recent_calls: Vec::new(),
             tool_fail_streak: (String::new(), 0),
             blocked_turn_streak: 0,
+            web_search_queries: Vec::new(),
+            web_search_streak: 0,
         };
         agent.set_context_window(context_window);
         agent
@@ -144,7 +150,8 @@ impl<B: Brain> Agent<B> {
         let tools_tokens = context::tokens(&serde_json::to_string(&tools).unwrap_or_default());
         let window = self.context_window as usize;
         let rules = context::project_rules(&self.tools.ws.root, (window / 8).min(2400));
-        let mut system = context::system_prompt(&self.tools.config.locale, self.policy.mode == Permission::Plan);
+        let shell = crate::platform::resolve_shell(self.tools.config.shell);
+        let mut system = context::system_prompt(&self.tools.config.locale, self.policy.mode, shell);
         if !rules.is_empty() {
             system.push_str("\n\n# Project rules\n");
             system.push_str(&rules);
@@ -183,6 +190,8 @@ impl<B: Brain> Agent<B> {
         self.failures.clear();
         self.tool_fail_streak = (String::new(), 0);
         self.blocked_turn_streak = 0;
+        self.web_search_queries.clear();
+        self.web_search_streak = 0;
         self.push(Msg::user(text));
         let mut turns = 0u32;
         let reason = loop {
@@ -347,10 +356,27 @@ impl<B: Brain> Agent<B> {
         (call.name.clone(), canonical, self.edit_epoch)
     }
 
-    /// Block an identical call on its 3rd attempt (or 3rd repetition of a 2-3 call cycle) within the same edit_epoch.
+    /// Block an identical call on its 3rd attempt (or 3rd repetition of a 2-3 call cycle) within the same edit_epoch,
+    /// and stop slow web_search rabbit holes (3+ consecutive searches or repeated similar queries).
     fn loop_block_reason(&self, call: &ToolCall) -> Option<&'static str> {
         if call.name == "todo_write" || call.name == "ask_user" {
             return None;
+        }
+        if call.name == "web_search" {
+            if self.web_search_streak >= 2 {
+                return Some("web_search を 3 回連続で実行しようとしたためブロックしました（ローカル環境を bash 等で確認してください）");
+            }
+            if let Some(q) = extract_query(&call.arguments) {
+                let similar = self
+                    .web_search_queries
+                    .iter()
+                    .filter(|(_, ep)| *ep == self.edit_epoch)
+                    .filter(|(prev, _)| query_jaccard(prev, &q) >= 0.5)
+                    .count();
+                if similar >= 2 {
+                    return Some("類似した web_search クエリが繰り返されたためブロックしました（ローカル環境を bash 等で確認してください）");
+                }
+            }
         }
         let key = self.call_key(call);
         let prior_same = self.recent_calls.iter().filter(|k| **k == key).count();
@@ -379,6 +405,19 @@ impl<B: Brain> Agent<B> {
         self.recent_calls.push(key.clone());
         if self.recent_calls.len() > RECENT_CALL_WINDOW {
             self.recent_calls.remove(0);
+        }
+        if call.name == "web_search" {
+            self.web_search_streak += 1;
+            if let Some(q) = extract_query(&call.arguments) {
+                self.web_search_queries.push((q, self.edit_epoch));
+            }
+            if out.ok && self.web_search_streak >= 2 {
+                out.content.push_str(
+                    "\n（web_search を連続実行しています。ローカル環境で bash により直接確認できる情報は先にそちらで確認してください。次も連続で web_search を呼ぶと自動ブロックされます）",
+                );
+            }
+        } else {
+            self.web_search_streak = 0;
         }
         if is_edit && out.ok {
             self.edit_epoch = self.edit_epoch.saturating_add(1);
@@ -459,6 +498,32 @@ commands run and their results, open items. Under 200 words, in the user's langu
 fn tail_chars(text: &str, n: usize) -> String {
     let count = text.chars().count();
     text.chars().skip(count.saturating_sub(n)).collect()
+}
+
+fn extract_query(arguments: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(arguments.trim())
+        .ok()
+        .and_then(|v| v.get("query").and_then(|q| q.as_str()).map(|s| s.trim().to_string()))
+        .filter(|q| !q.is_empty())
+}
+
+fn query_tokens(q: &str) -> std::collections::HashSet<String> {
+    q.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .filter(|w| w.chars().count() >= 2)
+        .map(String::from)
+        .collect()
+}
+
+fn query_jaccard(a: &str, b: &str) -> f32 {
+    let sa = query_tokens(a);
+    let sb = query_tokens(b);
+    if sa.is_empty() || sb.is_empty() {
+        return 0.0;
+    }
+    let inter = sa.intersection(&sb).count() as f32;
+    let union = sa.union(&sb).count() as f32;
+    inter / union
 }
 
 #[cfg(test)]
@@ -784,6 +849,28 @@ mod tests {
         a.compact(&mut ui).await.unwrap();
         a.run("続き", &mut ui).await;
         assert!(a.brain.requests.last().unwrap().messages[0].content.contains("[>] 調べる"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn web_search_streak_and_similarity_are_blocked() {
+        let (mut a, dir) = agent(vec![], Permission::Auto);
+        let c1 = call("1", "web_search", r#"{"query":"aofusa veil-api python static file echo"}"#);
+        let c2 = call("2", "web_search", r#"{"query":"aofusa veil-api github python static file echo"}"#);
+        let c3 = call("3", "web_search", r#"{"query":"aofusa veil-api python static echo example"}"#);
+        assert!(a.loop_block_reason(&c1).is_none());
+        a.record_and_note(&c1, ToolOutput::ok("ans1"));
+        assert!(a.loop_block_reason(&c2).is_none());
+        let out2 = a.record_and_note(&c2, ToolOutput::ok("ans2"));
+        assert!(out2.content.contains("web_search を連続実行"));
+        // 3rd consecutive web_search is blocked immediately.
+        assert!(a.loop_block_reason(&c3).is_some());
+        // Even after a local tool resets the streak, a 3rd similar query in the same edit_epoch is still blocked.
+        a.record_and_note(&call("4", "list_dir", "{}"), ToolOutput::ok("files"));
+        assert!(a.loop_block_reason(&c3).is_some());
+        // An unrelated query is allowed once streak is reset.
+        let c4 = call("5", "web_search", r#"{"query":"rust tokio graceful shutdown signal"}"#);
+        assert!(a.loop_block_reason(&c4).is_none());
         std::fs::remove_dir_all(dir).ok();
     }
 
