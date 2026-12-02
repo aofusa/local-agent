@@ -48,8 +48,8 @@ from furry_agent.router import CHAT, Route as ChatRoute
 log = logging.getLogger("furry_agent.coder")
 
 ROLES = ("system", "user", "assistant", "tool")
-DEFAULT_MAX_TOKENS = env_int("CODER_MAX_TOKENS", 2048, 64)  # when the CUI does not send max_tokens
-MIN_ROOM = env_int("CODER_MIN_ROOM", 256, 16)  # less room than this for the reply: the CUI must compact (context_overflow)
+DEFAULT_MAX_TOKENS = env_int("CODER_MAX_TOKENS", 4096, 64)  # when the CUI does not send max_tokens
+MIN_ROOM = env_int("CODER_MIN_ROOM", 512, 16)  # less room than this for the reply: the CUI must compact (context_overflow)
 STATUS_EVERY_S = 5.0
 
 
@@ -156,7 +156,7 @@ def parse_turn(body: Any) -> Turn:
 
 
 def budget(turn: Turn, settings: ChatSettings, client: LlamaRouter) -> tuple[int, int]:
-    """(max_tokens, prompt estimate). The 27B runs with LLM_CONTEXT (4096 on this machine): the prompt plus
+    """(max_tokens, prompt estimate). The 27B runs with LLM_CONTEXT (32768 by default): the prompt plus
     the tool schemas plus the reply must fit. There is no time cap: the stream has an idle timeout only."""
     estimate = prompt_tokens(turn.messages)
     if turn.tools:

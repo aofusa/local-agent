@@ -37,6 +37,19 @@ def test_command_line_is_loopback_vulkan_and_thinking_off():
     key = server.command()[server.command().index("--api-key") + 1]
     assert len(key) >= 24 and key != LlamaServer("x", Path("m"), 1).api_key
     assert server.client().api_key == key
+    assert server.ctx == 8192 and server.command()[server.command().index("-c") + 1] == "8192"
+
+
+def test_chat_models_server_uses_8k_for_reader_and_32k_for_large_leader():
+    from furry_agent.bonsai_select import ModelSpec, Selection
+    from furry_agent.chat_models import _server
+    from furry_agent.config import ChatSettings
+
+    settings = ChatSettings()
+    small = Selection("worker", ModelSpec("ternary-8b", "T8", "t8.gguf", 1, 2700, "small"), 1, 2700, Path("t8.gguf"))
+    large = Selection("synthesize", ModelSpec("bonsai-2.5-27b-abliterated", "B25", "b25.gguf", 1, 6900, "large"), 1, 6900, Path("b25.gguf"))
+    assert _server(None, settings, small, 18181).ctx == 8192
+    assert _server(None, settings, large, 18190).ctx == 32768
 
 
 async def test_start_and_stop_leave_no_pid_and_free_port():

@@ -6,7 +6,7 @@
       "label": "Qwen 3.8 27B abliterated",
       "gguf": {"catalog": "llm_model"},
       "mlx": {"repo": "AutisticAF/Huihui-Qwen3.8-27B-abliterated-mlx-4Bit", "size_gb": 14.1},
-      "context": 4096,
+      "context": 32768,
       "thinking": "qwen3",
       "vision": true,
       "params": {
@@ -18,7 +18,7 @@
       "id": "bonsai-2.5-27b-abliterated",
       "label": "Bonsai 2.5 27B abliterated",
       "gguf": {"catalog": "search_models", "id": "bonsai-2.5-27b-abliterated"},
-      "context": 8192,
+      "context": 32768,
       "thinking": "off",
       "vision": false,
       "gpu_offload": 1.0,
@@ -35,7 +35,7 @@
       "id": "mac-bonsai-2.5-27b-abliterated",
       "label": "Bonsai 2.5 27B abliterated（Mac の llama.cpp）",
       "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18090/v1", "model": "bonsai-2.5-27b-abliterated"},
-      "context": 8192,
+      "context": 32768,
       "thinking": "off",
       "vision": false
     },
@@ -43,7 +43,7 @@
       "id": "mac-bonsai-2.5-27b-openai",
       "label": "Bonsai 2.5 27B abliterated（Mac・OpenAI 互換 API）",
       "endpoint": {"kind": "openai", "url": "http://127.0.0.1:18090/v1", "model": "bonsai-2.5-27b-abliterated"},
-      "context": 8192,
+      "context": 32768,
       "thinking": "off",
       "vision": false
     }

@@ -96,8 +96,8 @@ def parse_plan(text: str, profile: Profile, previous: list[dict] | None = None) 
 
 
 # Output tails of a failed run handed to the model for the fix.
-FIX_STDOUT_CHARS = env_int("CODE_FIX_STDOUT_CHARS", 1000, 100)
-FIX_STDERR_CHARS = env_int("CODE_FIX_STDERR_CHARS", 1500, 100)
+FIX_STDOUT_CHARS = env_int("CODE_FIX_STDOUT_CHARS", 3000, 100)
+FIX_STDERR_CHARS = env_int("CODE_FIX_STDERR_CHARS", 4000, 100)
 
 
 def fix_input(request: str, code: dict) -> str:

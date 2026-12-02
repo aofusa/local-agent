@@ -242,8 +242,8 @@ async def _fast_sleep(seconds, *a, **k):
 
 
 async def test_writing_budgets_are_back_to_their_design_values(monkeypatch):
-    # Outline 1500 and revise 1200 tokens (lowered to 1200 / 800 only to fit the old 20-minute cap); the draft keeps
-    # 1200 tokens for the answer when deciding whether to think.
+    # Outline 3072 and revise 3072 tokens (for the 32k context window); the draft keeps
+    # 2048 tokens for the answer when deciding whether to think.
     import test_chat_graph as g
     from furry_agent import chat_common as cc, write_nodes
 
@@ -276,5 +276,5 @@ async def test_writing_budgets_are_back_to_their_design_values(monkeypatch):
                          job_lock_timeout_s=0.2, claim_verify=False)
     world = g.World()
     await g._run("猫の短編小説を書いて", world, settings, mode="think")
-    assert sizes == {"outline": 1500, "revise": 1200}
-    assert ("本文", 1200) in answer_mins
+    assert sizes == {"outline": 3072, "revise": 3072}
+    assert ("本文", 2048) in answer_mins

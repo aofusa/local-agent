@@ -67,15 +67,15 @@ __all__ = ["graph", "ChatState", "WorkerError", "RESET"]
 
 HITS_PER_INTENT = 4  # default of SEARCH_HITS_PER_INTENT
 # max_tokens of each step (.env). The context window still caps every call (chat_common.capped).
-CHAT_TOKENS = env_int("CHAT_TOKENS", 1536, 64)
-CHAT_ANSWER_MIN = env_int("CHAT_ANSWER_MIN", 512, 16)
-PLAN_TOKENS = env_int("SEARCH_PLAN_TOKENS", 400, 64)
-PLAN_TOKENS_THINK = env_int("SEARCH_PLAN_TOKENS_THINK", 700, 64)
-CARD_TOKENS = env_int("SEARCH_CARD_TOKENS", 700, 64)
-CRITIQUE_TOKENS = env_int("SEARCH_CRITIQUE_TOKENS", 900, 64)
-SYNTH_TOKENS = env_int("SEARCH_SYNTH_TOKENS", 1200, 64)
-SYNTH_TOKENS_THINK = env_int("SEARCH_SYNTH_TOKENS_THINK", 1600, 64)
-SYNTH_ANSWER_MIN = env_int("SEARCH_SYNTH_ANSWER_MIN", 800, 16)
+CHAT_TOKENS = env_int("CHAT_TOKENS", 4096, 64)
+CHAT_ANSWER_MIN = env_int("CHAT_ANSWER_MIN", 1024, 16)
+PLAN_TOKENS = env_int("SEARCH_PLAN_TOKENS", 800, 64)
+PLAN_TOKENS_THINK = env_int("SEARCH_PLAN_TOKENS_THINK", 1500, 64)
+CARD_TOKENS = env_int("SEARCH_CARD_TOKENS", 1400, 64)
+CRITIQUE_TOKENS = env_int("SEARCH_CRITIQUE_TOKENS", 2000, 64)
+SYNTH_TOKENS = env_int("SEARCH_SYNTH_TOKENS", 3072, 64)
+SYNTH_TOKENS_THINK = env_int("SEARCH_SYNTH_TOKENS_THINK", 4096, 64)
+SYNTH_ANSWER_MIN = env_int("SEARCH_SYNTH_ANSWER_MIN", 1536, 16)
 ROUTER_KINDS = {"SEARCH": SEARCH, "WRITE": WRITE, "CODE": CODE, "CHAT": CHAT}  # the router never sends to the image tab
 
 
@@ -760,7 +760,7 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
             answer, label = "出典カードで確かめられた主張がありませんでした。", roles.get("critic") or ""
         else:
             client, label = await _leader_client(config, settings, state, "synthesize")
-            # Thinking tokens only on the router's 27B (the proxy leader runs with --reasoning off, 8192 context).
+            # Thinking tokens only on the router's 27B (the proxy leader runs with --reasoning off, LEADER_CTX context).
             resident = search.get("mode") == "resident"
             user = sa.leader_input(search["question"], cards, refs, search if think else None)
             if block:

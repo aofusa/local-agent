@@ -44,6 +44,7 @@ def test_shipped_catalog_lists_the_requested_models():
         else:
             assert model.loras == ()
     assert catalog.inference["bonsai-2.5-27b-abliterated"].thinking == "off"
+    assert all(m.context == 32768 for m in catalog.inference.values())
 
 
 def test_defaults_are_the_first_entries_or_the_env(monkeypatch):

@@ -131,6 +131,7 @@ pub struct Config {
     pub mode: Mode,
     pub permission: Permission,
     pub shell: ShellKind,
+    /// Maximum model turns per request; 0 means unlimited (the default).
     pub max_turns: u32,
     pub locale: String,
     /// `Name: value`, sent with every request when set. No auth scheme is decided yet (local-agent AGENTS.md).
@@ -154,7 +155,7 @@ impl Default for Config {
             mode: Mode::Auto,
             permission: Permission::Auto,
             shell: ShellKind::Auto,
-            max_turns: 40,
+            max_turns: 0,
             locale: "ja".into(),
             auth_header: None,
             idle_timeout_s: DEFAULT_IDLE_TIMEOUT_S,
@@ -232,7 +233,7 @@ impl Config {
             used = true;
         }
         if let Some(n) = layer.max_turns {
-            self.max_turns = n.clamp(1, 200);
+            self.max_turns = n;
             used = true;
         }
         if let Some(l) = &layer.locale {
@@ -294,14 +295,15 @@ pub fn model_id(raw: &str) -> Result<Option<String>, ConfigError> {
     Ok(Some(v.to_string()))
 }
 
-/// CIRKA_HOST, CIRKA_MODE, CIRKA_PERMISSION, CIRKA_AUTH_HEADER, CIRKA_IDLE_TIMEOUT_S, CIRKA_INFERENCE_MODEL,
-/// CIRKA_IMAGE_MODEL.
+/// CIRKA_HOST, CIRKA_MODE, CIRKA_PERMISSION, CIRKA_MAX_TURNS, CIRKA_AUTH_HEADER, CIRKA_IDLE_TIMEOUT_S,
+/// CIRKA_INFERENCE_MODEL, CIRKA_IMAGE_MODEL.
 pub fn env_layer(get: impl Fn(&str) -> Option<String>) -> FileConfig {
     let pick = |k: &str| get(k).filter(|v| !v.trim().is_empty());
     FileConfig {
         host: pick("CIRKA_HOST"),
         mode: pick("CIRKA_MODE"),
         permission: pick("CIRKA_PERMISSION"),
+        max_turns: pick("CIRKA_MAX_TURNS").and_then(|v| v.trim().parse().ok()),
         auth_header: pick("CIRKA_AUTH_HEADER"),
         idle_timeout_s: pick("CIRKA_IDLE_TIMEOUT_S").and_then(|v| v.trim().parse().ok()),
         inference_model: pick("CIRKA_INFERENCE_MODEL"),
@@ -337,7 +339,11 @@ pub fn write_key(path: &Path, key: &str, value: Option<&str>) -> Result<FileConf
         "mode" => file.mode = v,
         "permission" => file.permission = v,
         "shell" => file.shell = v,
-        "max_turns" => file.max_turns = num(&v)?.map(|n| n as u32),
+        "max_turns" => {
+            file.max_turns = num(&v)?
+                .map(|n| u32::try_from(n).map_err(|_| ConfigError(format!("max_turns が大きすぎます: {n}"))))
+                .transpose()?;
+        }
         "locale" => file.locale = v,
         "auth_header" => file.auth_header = v,
         "idle_timeout_s" => file.idle_timeout_s = num(&v)?,
@@ -434,6 +440,35 @@ mod tests {
         assert!(write_key(&path, "colour", Some("x")).is_err());
         write_key(&path, "host", None).unwrap();
         assert_eq!(read_file(&path).unwrap().unwrap().host, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn max_turns_defaults_to_unlimited_and_supports_zero_and_env() {
+        let mut c = Config::default();
+        assert_eq!(c.max_turns, 0);
+        c.apply(&FileConfig { max_turns: Some(25), ..Default::default() }, "user").unwrap();
+        assert_eq!(c.max_turns, 25);
+        // 0 in a higher layer overrides a positive limit back to unlimited.
+        c.apply(&FileConfig { max_turns: Some(0), ..Default::default() }, "project").unwrap();
+        assert_eq!(c.max_turns, 0);
+        let env = env_layer(|k| (k == "CIRKA_MAX_TURNS").then(|| "350".to_string()));
+        c.apply(&env, "environment").unwrap();
+        assert_eq!(c.max_turns, 350);
+        let env_zero = env_layer(|k| (k == "CIRKA_MAX_TURNS").then(|| "0".to_string()));
+        c.apply(&env_zero, "environment").unwrap();
+        assert_eq!(c.max_turns, 0);
+
+        let dir = std::env::temp_dir().join(format!("cirka-turns-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("config.toml");
+        write_key(&path, "max_turns", Some("0")).unwrap();
+        assert_eq!(read_file(&path).unwrap().unwrap().max_turns, Some(0));
+        write_key(&path, "max_turns", Some("500")).unwrap();
+        assert_eq!(read_file(&path).unwrap().unwrap().max_turns, Some(500));
+        assert!(write_key(&path, "max_turns", Some("-1")).is_err());
+        assert!(write_key(&path, "max_turns", Some("5000000000")).is_err());
+        write_key(&path, "max_turns", None).unwrap();
+        assert_eq!(read_file(&path).unwrap().unwrap().max_turns, None);
         std::fs::remove_dir_all(dir).ok();
     }
 }

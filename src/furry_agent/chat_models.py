@@ -25,7 +25,7 @@ LEADER_LABEL = "Qwen3.8 27B abliterated（llama.cpp）"
 PROXY_LABEL = "Ternary-Bonsai-2.5-27B abliterated（代理、llama.cpp）"
 PORT_ROUTE, PORT_FILTER, PORT_LEADER = 7, 8, 9  # offsets from BONSAI_BASE_PORT; readers use 0..2
 # The proxy leader's llama-server context (_server: large models get at least this much).
-LEADER_CTX = env_int("BONSAI_LEADER_CTX", 8192, 1024, 262144)
+LEADER_CTX = env_int("BONSAI_LEADER_CTX", 32768, 1024, 262144)
 
 
 def _server(config: RunnableConfig | None, settings: ChatSettings, selection: Selection, port: int) -> LlamaServer:

@@ -35,9 +35,9 @@ from furry_agent.job_lock import JobLockBusy, job_lock
 from furry_agent.llm_client import LLMError
 
 RUN_ACTION = "run_code"
-CODE_TOKENS = env_int("CODE_TOKENS", 3500, 64)
-ANSWER_MIN = env_int("CODE_ANSWER_MIN", 1200, 16)
-SHOW_TAIL_CHARS = env_int("CODE_SHOW_TAIL_CHARS", 4000, 100)  # output tail shown in the chat
+CODE_TOKENS = env_int("CODE_TOKENS", 8192, 64)
+ANSWER_MIN = env_int("CODE_ANSWER_MIN", 2048, 16)
+SHOW_TAIL_CHARS = env_int("CODE_SHOW_TAIL_CHARS", 8000, 100)  # output tail shown in the chat
 sandbox_lock = asyncio.Lock()
 
 

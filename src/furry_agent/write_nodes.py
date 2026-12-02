@@ -34,11 +34,11 @@ from furry_agent.job_lock import JobLockBusy
 from furry_agent.llm_client import LLMError
 
 CONTINUE_ACTION = "continue_writing"
-DRAFT_TOKENS = env_int("WRITE_DRAFT_TOKENS", 3000, 64)
-OUTLINE_TOKENS = env_int("WRITE_OUTLINE_TOKENS", 1500, 64)
-REVISE_TOKENS = env_int("WRITE_REVISE_TOKENS", 1200, 64)
+DRAFT_TOKENS = env_int("WRITE_DRAFT_TOKENS", 8192, 64)
+OUTLINE_TOKENS = env_int("WRITE_OUTLINE_TOKENS", 3072, 64)
+REVISE_TOKENS = env_int("WRITE_REVISE_TOKENS", 3072, 64)
 # The least answer the draft keeps when deciding whether to think (the rest of max_tokens may go to thoughts).
-ANSWER_MIN = env_int("WRITE_ANSWER_MIN", 1200, 16)
+ANSWER_MIN = env_int("WRITE_ANSWER_MIN", 2048, 16)
 
 
 def _task(artifact: dict, extra: list[dict] | None = None) -> dict:

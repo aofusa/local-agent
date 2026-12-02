@@ -46,9 +46,9 @@ KIND = {"search": SEARCH, "write": WRITE, "code": CODE}
 TOOL_LABELS = {"search": "検索", "write": "執筆", "code": "コード", "image": "画像"}
 STOP_LABELS = {"final": "回答", "max_steps": "手数の上限", "wall_clock": "時間の上限", "repeat": "同じ依頼の繰り返し",
                "error": "判断の失敗", "rejected": "利用者が止めた", "image": "画像タブへの案内"}
-DECISION_TOKENS = env_int("CONTROLLER_DECISION_TOKENS", 400, 64)
-SUMMARY_CHARS = env_int("CONTROLLER_SUMMARY_CHARS", 1000, 300)  # one trace entry (§6: about 1 KB)
-PROMPT_SUMMARY_CHARS = env_int("CONTROLLER_PROMPT_SUMMARY_CHARS", 500, 50)  # what the controller reads of each entry (§8)
+DECISION_TOKENS = env_int("CONTROLLER_DECISION_TOKENS", 1024, 64)
+SUMMARY_CHARS = env_int("CONTROLLER_SUMMARY_CHARS", 3000, 300)  # one trace entry
+PROMPT_SUMMARY_CHARS = env_int("CONTROLLER_PROMPT_SUMMARY_CHARS", 1500, 50)  # what the controller reads of each entry (§8)
 RESEARCH_CHARS = writing.RESEARCH_CHARS  # the search answer handed to the writer (WRITE_RESEARCH_CHARS)
 IMAGE_TAB_TEXT = ("画像の生成は画像タブで受け付けます。画面上部の「画像」タブに切り替えて送ってください。"
                   "このタブでは会話、Web 検索、文章、コードを扱います。")

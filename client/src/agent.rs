@@ -82,7 +82,7 @@ pub struct Agent<B: Brain> {
     failures: HashMap<(String, String), u32>,
 }
 
-pub const REPLY_TOKENS: u32 = 1024;
+pub const REPLY_TOKENS: u32 = 4096;
 
 impl<B: Brain> Agent<B> {
     pub fn new(brain: B, tools: ToolCtx, permission: Permission, mode: Mode, max_turns: u32, context_window: u32) -> Agent<B> {
@@ -107,8 +107,8 @@ impl<B: Brain> Agent<B> {
 
     pub fn set_context_window(&mut self, window: u32) {
         self.context_window = window.max(2048);
-        // One tool result may use about a third of the window (8 KiB at most, design §7).
-        self.tools.result_chars = ((self.context_window as usize).saturating_sub(2600) * 2).clamp(1500, 8 * 1024);
+        // Scale one tool result with the context window (24 KiB at most for 32k; ~3 KiB for 4k).
+        self.tools.result_chars = ((self.context_window as usize).saturating_sub(2600) * 2).clamp(1500, 24 * 1024);
     }
 
     fn reply_tokens(&self) -> u32 {
@@ -127,7 +127,7 @@ impl<B: Brain> Agent<B> {
         let tools = tools::schemas(self.remote);
         let tools_tokens = context::tokens(&serde_json::to_string(&tools).unwrap_or_default());
         let window = self.context_window as usize;
-        let rules = context::project_rules(&self.tools.ws.root, (window / 8).min(600));
+        let rules = context::project_rules(&self.tools.ws.root, (window / 8).min(2400));
         let mut system = context::system_prompt(&self.tools.config.locale, self.policy.mode == Permission::Plan);
         if !rules.is_empty() {
             system.push_str("\n\n# Project rules\n");
@@ -163,10 +163,10 @@ impl<B: Brain> Agent<B> {
             if self.cancel.load(Ordering::SeqCst) {
                 break StopReason::Interrupted;
             }
-            if turns >= self.max_turns {
+            if self.max_turns > 0 && turns >= self.max_turns {
                 break StopReason::MaxTurns;
             }
-            turns += 1;
+            turns = turns.saturating_add(1);
             let reply = match self.turn_with_retry(ui).await {
                 Ok(r) => r,
                 Err(stop) => break stop,
@@ -314,7 +314,7 @@ impl<B: Brain> Agent<B> {
         }
         let mut transcript = String::new();
         for m in &self.history {
-            let body = if m.role == "tool" { tools::clip(&m.content, 300) } else { m.content.clone() };
+            let body = if m.role == "tool" { tools::clip(&m.content, 800) } else { m.content.clone() };
             transcript.push_str(&format!("[{}] {}\n", m.role, body));
             for c in &m.tool_calls {
                 transcript.push_str(&format!("  -> {} {}\n", c.name, tools::summary(c)));
@@ -332,7 +332,7 @@ commands run and their results, open items. Under 200 words, in the user's langu
                 Msg::user(transcript),
             ],
             tools: vec![],
-            max_tokens: self.reply_tokens().min(600),
+            max_tokens: self.reply_tokens().min(1200),
             temperature: 0.2,
             inference_model: self.tools.config.inference_model.clone(),
         };
@@ -551,6 +551,53 @@ mod tests {
         let mut ui = ScriptedUi::default();
         assert_eq!(a.run("x", &mut ui).await, StopReason::MaxTurns);
         assert_eq!(a.brain.requests.len(), 3);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn zero_max_turns_is_unlimited_and_completes_past_old_limit() {
+        let mut replies: Vec<_> = (0..45).map(|i| tools_reply(vec![call(&i.to_string(), "list_dir", "{}")])).collect();
+        replies.push(text_reply("45 ターン完了"));
+        let (mut a, dir) = agent(replies, Permission::Default);
+        a.max_turns = 0;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("x", &mut ui).await, StopReason::Completed);
+        assert_eq!(a.brain.requests.len(), 46);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn zero_max_turns_still_stops_on_cancel() {
+        struct CancelBrain {
+            inner: Script,
+            cancel: Arc<AtomicBool>,
+        }
+        impl Brain for CancelBrain {
+            async fn turn(&mut self, r: &TurnRequest, ui: &mut dyn Frontend, c: &AtomicBool) -> Result<TurnReply, HostError> {
+                let out = self.inner.turn(r, ui, c).await;
+                self.cancel.store(true, Ordering::SeqCst);
+                out
+            }
+        }
+        let replies = (0..5).map(|i| tools_reply(vec![call(&i.to_string(), "list_dir", "{}")])).collect();
+        let (a, dir) = agent(replies, Permission::Default);
+        let cancel = a.cancel.clone();
+        let mut b = Agent::new(CancelBrain { inner: a.brain, cancel }, a.tools, Permission::Default, Mode::Fast, 0, 4096);
+        let mut ui = ScriptedUi::default();
+        assert_eq!(b.run("x", &mut ui).await, StopReason::Interrupted);
+        assert_eq!(b.brain.inner.requests.len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn context_window_scales_reply_tokens_and_result_chars() {
+        let (mut a, dir) = agent(vec![], Permission::Default);
+        a.set_context_window(4096);
+        assert_eq!(a.reply_tokens(), 1024);
+        assert_eq!(a.tools.result_chars, 2992);
+        a.set_context_window(32768);
+        assert_eq!(a.reply_tokens(), 4096);
+        assert_eq!(a.tools.result_chars, 24 * 1024);
         std::fs::remove_dir_all(dir).ok();
     }
 

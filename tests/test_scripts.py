@@ -240,6 +240,7 @@ def test_llm_catalog_pins_sha256():
     spec = json.loads((ROOT / "config" / "llm_model.json").read_text(encoding="utf-8"))
     assert len(spec["sha256"]) == 64 and spec["size"] > 0
     assert len(spec["mmproj"]["sha256"]) == 64 and spec["mmproj"]["size"] > 0
+    assert spec["context"] == 32768
     workflow = json.loads((ROOT / "workflows" / "furry_ja_api.json").read_text(encoding="utf-8"))
     backend = workflow["llm_backend"]["inputs"]
     assert backend["model"] == spec["name"]  # the templates name the preset's model

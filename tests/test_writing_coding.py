@@ -12,9 +12,9 @@ def test_revise_applies_edits_without_rewriting():
 
 def test_continuation_input_carries_the_draft_tail():
     artifact = writing.new_artifact("小説")
-    artifact["draft"] = "あ" * 3000 + "最後の一文。"
+    artifact["draft"] = "あ" * 6000 + "最後の一文。"
     text = writing.draft_input(artifact, "続きを書いて", continuation=True)
-    assert "これまでの本文の末尾" in text and text.count("あ") < 2100 and "最後の一文。" in text
+    assert "これまでの本文の末尾" in text and 3900 <= text.count("あ") <= 4000 and "最後の一文。" in text
 
 
 def test_outline_fallback_and_long_chapters():

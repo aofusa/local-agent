@@ -26,6 +26,7 @@ from pathlib import Path
 from furry_agent import search_agent as sa
 from furry_agent.bonsai_select import TASKS, Catalog, ModelSpec, available_models, free_memory_mb
 from furry_agent.bonsai_worker import OPEN_PAGE_TOOL, LlamaServer, WorkerError, free_port, hits_block
+from furry_agent.chat_models import LEADER_CTX
 from furry_agent.config import REPO_ROOT, ChatSettings
 from furry_agent.llm_client import LLMError, OpenAICompatClient, strip_thinking
 
@@ -130,7 +131,7 @@ async def probe_model(settings: ChatSettings, spec: ModelSpec, path: Path, tasks
     for ngl in (99, 0):
         before = free_memory_mb()
         server = LlamaServer(settings.llama_server, path, free_port(settings.base_port + 20),
-                             max(settings.ctx, 8192) if spec.large else settings.ctx, ngl, spec.label, settings.logs_dir)
+                             max(settings.ctx, LEADER_CTX) if spec.large else settings.ctx, ngl, spec.label, settings.logs_dir)
         try:
             entry["boot_s"] = round(await server.start(600 if spec.large else 180), 1)
             entry["mem_mb"] = max(1, before - free_memory_mb())

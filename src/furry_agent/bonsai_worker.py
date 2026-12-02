@@ -36,8 +36,8 @@ log = logging.getLogger("furry_agent.bonsai")
 HOST = "127.0.0.1"
 MAX_TOOL_ROUNDS = env_int("BONSAI_MAX_TOOL_ROUNDS", 2, 1, 20)  # open_page calls of one reader job
 PAGE_TIMEOUT_S = env_float("BONSAI_PAGE_TIMEOUT_S", 20.0, 1.0)  # one page fetch; a stalled page is skipped
-PAGE_CHARS = env_int("BONSAI_PAGE_CHARS", 1200, 200, 200000)  # page text handed to the reader (its context is BONSAI_CTX)
-PAGE_KEEP_CHARS = env_int("BONSAI_PAGE_KEEP_CHARS", 3000, 200, 200000)  # page text kept for the claim check
+PAGE_CHARS = env_int("BONSAI_PAGE_CHARS", 2400, 200, 200000)  # page text handed to the reader (its context is BONSAI_CTX)
+PAGE_KEEP_CHARS = env_int("BONSAI_PAGE_KEEP_CHARS", 6000, 200, 200000)  # page text kept for the claim check
 OPEN_PAGE_TOOL = {
     "type": "function",
     "function": {
@@ -107,7 +107,7 @@ class LlamaServer:
     exe: str
     model_path: Path
     port: int
-    ctx: int = 4096
+    ctx: int = 8192
     ngl: int = 99
     label: str = ""
     logs_dir: Path | None = None
