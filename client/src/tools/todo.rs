@@ -60,7 +60,8 @@ pub fn write(ctx: &mut ToolCtx, args: &Value, ui: &mut dyn Frontend) -> ToolOutp
             ctx.todos = todos;
             ui.event(UiEvent::Todos(ctx.todos.clone()));
             let open = ctx.todos.iter().filter(|t| t.status != "done").count();
-            ToolOutput::ok(format!("タスク一覧を更新しました（{} 件、未完了 {open} 件）", ctx.todos.len()))
+            let list = render(&ctx.todos);
+            ToolOutput::ok(format!("タスク一覧を更新しました（{} 件、未完了 {open} 件）\n{list}", ctx.todos.len()))
         }
         Err(e) => ToolOutput::err(e),
     }

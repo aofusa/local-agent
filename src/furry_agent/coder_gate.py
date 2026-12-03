@@ -65,9 +65,13 @@ class Turn:
     tools: list[dict]
     mode: str
     max_tokens: int
-    temperature: float = 0.2
+    # None lets the llama.cpp router apply the picked model's preset sampling (config/host_models.json).
+    temperature: float | None = None
     # A config/host_models.json inference id ("" = the host's default).
     inference_model: str = ""
+    # Optional llama.cpp-only loop-recovery sampling overrides (omitted on normal turns and generic OpenAI endpoints).
+    repeat_penalty: float | None = None
+    repeat_last_n: int | None = None
 
 
 @dataclass
@@ -144,7 +148,12 @@ def parse_turn(body: Any) -> Turn:
     tools = openai_tools(body.get("tools") or [])
     try:
         max_tokens = int(body.get("max_tokens") or DEFAULT_MAX_TOKENS)
-        temperature = float(body.get("temperature", 0.2))
+        raw_temp = body.get("temperature")
+        temperature = None if raw_temp is None else min(max(float(raw_temp), 0.0), 1.5)
+        raw_rp = body.get("repeat_penalty")
+        repeat_penalty = None if raw_rp is None else min(max(float(raw_rp), 1.0), 2.0)
+        raw_rln = body.get("repeat_last_n")
+        repeat_last_n = None if raw_rln is None else min(max(int(raw_rln), 0), 2048)
     except (TypeError, ValueError) as exc:
         raise GateError("max_tokens / temperature は数値です") from exc
     try:
@@ -152,7 +161,7 @@ def parse_turn(body: Any) -> Turn:
     except ModelChoiceError as exc:
         raise GateError(str(exc)) from exc
     return Turn(messages, tools, resolve_mode(body.get("mode"), messages), max(1, max_tokens),
-                min(max(temperature, 0.0), 1.5), inference_model)
+                temperature, inference_model, repeat_penalty, repeat_last_n)
 
 
 def budget(turn: Turn, settings: ChatSettings, client: LlamaRouter) -> tuple[int, int]:
@@ -200,10 +209,16 @@ async def stream_llm(client: LlamaRouter, turn: Turn, max_tokens: int, timeout_s
                           transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[dict]:
     """The parsed chunks of one streamed Chat Completions call. A refused start (HTTP error) is retried once."""
     think = turn.mode == modes.THINK
-    body: dict[str, Any] = {"messages": turn.messages, "max_tokens": max_tokens, "temperature": turn.temperature,
+    body: dict[str, Any] = {"messages": turn.messages, "max_tokens": max_tokens,
                             "stream": True, "stream_options": {"include_usage": True}}
+    if turn.temperature is not None:
+        body["temperature"] = turn.temperature
     if getattr(client, "template_kwargs", True):  # llama.cpp; a generic OpenAI-compatible service may refuse it
         body["chat_template_kwargs"] = {"enable_thinking": think}
+        if turn.repeat_penalty is not None:
+            body["repeat_penalty"] = turn.repeat_penalty
+        if turn.repeat_last_n is not None:
+            body["repeat_last_n"] = turn.repeat_last_n
     if client.model:
         body["model"] = client.model
     if turn.tools:

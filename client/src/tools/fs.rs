@@ -166,8 +166,14 @@ pub fn plan_edit(ctx: &ToolCtx, args: &Value) -> Planned {
     match replace_unique(&text, old, new) {
         Ok(after) => {
             let rel = ctx.ws.rel(&path);
+            let after_bytes = after.as_bytes().to_vec();
+            if before == after_bytes {
+                return Planned::Invalid(ToolOutput::err(format!(
+                    "{rel} の内容に変更がありません（すでに同じ内容です）。編集をやり直さず、動作確認など次の工程に進んでください"
+                )));
+            }
             let diff = unified_diff(&rel, &text, &after);
-            Planned::FileChange { path, rel, after: after.into_bytes(), before: Some(before), diff }
+            Planned::FileChange { path, rel, after: after_bytes, before: Some(before), diff }
         }
         Err(e) => Planned::Invalid(ToolOutput::err(e)),
     }
@@ -196,8 +202,14 @@ pub fn plan_write(ctx: &ToolCtx, args: &Value) -> Planned {
         content.to_string()
     };
     let rel = ctx.ws.rel(&path);
+    let after_bytes = content.as_bytes().to_vec();
+    if before.as_deref() == Some(after_bytes.as_slice()) {
+        return Planned::Invalid(ToolOutput::err(format!(
+            "{rel} の内容に変更がありません（すでに同じ内容です）。書き直さず、動作確認など次の工程に進んでください"
+        )));
+    }
     let diff = unified_diff(&rel, &old_text, &content);
-    Planned::FileChange { path, rel, after: content.into_bytes(), before, diff }
+    Planned::FileChange { path, rel, after: after_bytes, before, diff }
 }
 
 pub fn apply(ctx: &mut ToolCtx, path: &Path, rel: &str, after: Vec<u8>, before: Option<Vec<u8>>) -> ToolOutput {
@@ -298,6 +310,22 @@ mod tests {
         assert_eq!(out.content.lines().next().unwrap(), "    2\t    println!(\"hi\");");
         assert!(out.content.contains("offset=3"));
         assert!(!read_file(&mut c, &json!({"path": "../x"})).ok);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn noop_write_and_edit_are_rejected() {
+        let (mut c, dir) = ctx();
+        read_file(&mut c, &json!({"path": "src/main.rs"}));
+        let same = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+        assert!(matches!(
+            plan_write(&c, &json!({"path": "src/main.rs", "content": same})),
+            Planned::Invalid(o) if o.content.contains("変更がありません")
+        ));
+        assert!(matches!(
+            plan_edit(&c, &json!({"path": "src/main.rs", "old": "hi", "new": "hi"})),
+            Planned::Invalid(o) if o.content.contains("変更がありません")
+        ));
         std::fs::remove_dir_all(dir).ok();
     }
 

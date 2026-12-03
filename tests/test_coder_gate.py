@@ -274,3 +274,27 @@ async def test_health_reports_the_defaults(monkeypatch):
         body = (await client.get("/coder/health")).json()
     assert body["inference_default"] == "bonsai-2.5-27b-abliterated" and body["image_default"] == "wulver"
     assert body["model"] == "bonsai-2.5-27b-abliterated" and body["context"] == 32768
+
+
+async def test_temperature_omitted_uses_router_preset_and_explicit_is_forwarded():
+    lm = LM(_chunks({"content": "a"}), _chunks({"content": "b"}))
+    await _post(_app(lm), {"mode": "fast", "messages": MESSAGES})
+    assert "temperature" not in lm.bodies[0]
+    await _post(_app(lm), {"mode": "fast", "messages": MESSAGES, "temperature": 0.35})
+    assert lm.bodies[1]["temperature"] == pytest.approx(0.35)
+
+
+async def test_repeat_penalty_is_optional_and_llama_only():
+    lm = LM(_chunks({"content": "a"}), _chunks({"content": "b"}), _chunks({"content": "c"}))
+    app = _app(lm)
+    await _post(app, {"mode": "fast", "messages": MESSAGES})
+    assert "repeat_penalty" not in lm.bodies[0] and "repeat_last_n" not in lm.bodies[0]
+    await _post(app, {"mode": "fast", "messages": MESSAGES, "repeat_penalty": 1.15, "repeat_last_n": 512})
+    assert lm.bodies[1]["repeat_penalty"] == pytest.approx(1.15) and lm.bodies[1]["repeat_last_n"] == 512
+    # Generic OpenAI-compatible remote endpoints (template_kwargs=False) must not receive llama.cpp-specific keys.
+    app.state.llm.template_kwargs = False
+    try:
+        await _post(app, {"mode": "fast", "messages": MESSAGES, "repeat_penalty": 1.15, "repeat_last_n": 512})
+    finally:
+        app.state.llm.template_kwargs = True
+    assert "repeat_penalty" not in lm.bodies[2] and "repeat_last_n" not in lm.bodies[2]
