@@ -29,7 +29,7 @@
 - **context 32768、思考は既定でオフ、temperature 0.4。** 初期版はタグ整形向けに 4096 だったが、チャット・検索の計画・cirka で長い文脈を扱えるよう 32768 に引き上げた（GGUF の学習上限は 262,144。qwen35 のハイブリッド線形 Attention 構造により KV キャッシュの増加を抑えられる）。思考はチャットタブの思考モードだけで使う。
 - **repeat-penalty 1.1。** LM Studio の既定と同じ値。これが無いと、ルータで動かした最初の SDXL の実行で negative のタグを `max_tokens` まで並べ続け、JSON が閉じずに生文字列へ落ちた。
 - **公式の推奨値（思考なし: temperature 0.7、top-p 0.8、presence-penalty 1.5）は採らなかった。** タグの JSON を安定させる上の値を優先した（v0.12.0 で再確認）。
-- **生成速度（この端末）:** LM Studio では約 0.9〜1.5 トークン/秒、v0.11.0 の llama.cpp ルータでは約 2.0 トークン/秒。チャットタブの各呼び出しの量は、この速さではなく context で決める。
+- **生成速度（この端末）:** LM Studio では約 0.9〜1.5 トークン/秒、v0.11.0 の llama.cpp ルータでは約 2.0 トークン/秒。チャットタブの各呼び出しの量は、この速さではなく context で決める。`cirka` の多ターン作業では `mode=think` が 1 ターンあたり 2,000〜4,096 思考トークン（約 17〜35 分/ターン）を消費しうるため、通常は `/mode fast`（または思考オフ・高速な Bonsai 2.5）を推奨する。
 
 ### LM Studio から llama.cpp へ（v0.11.0）
 
@@ -38,7 +38,7 @@
 ### Bonsai 2 27B の採用（v0.12.0）と Bonsai 2.5 27B への更新（v0.14.1）
 
 - サンプリングは Bonsai 2.5 配布元の思考なしの推奨（temperature 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0）を使う（v0.12.0 の Bonsai 2 では min-p 0.05）。1-bit / ternary の重みで約 6.0GB（メモリ約 6.8〜7.2GB）なので、すべての層（64 層）を GPU に置く。
-- `cirka`（`/coder/turn`）でも既定の `temperature` 上書きを外し、このプリセットをそのまま使う（従来の固定 `0.2` では連続 API 調査ループに入りやすかった）。また Bonsai 2.5 はハイブリッド線形 Attention 層を持ち `repeat-penalty=1.0`・`repeat_last_n=64`（既定）では 1 ターンを超えるツール反復にペナルティが届かないため、`cirka` がループをブロックした直後の回復ターンに限り llama.cpp 側へ一時的な `repeat_penalty=1.10`・`repeat_last_n=512`（KV キャッシュを壊さず、元の `presence-penalty=1.5` と競合しにくい値）を適用する。
+- `cirka`（`/coder/turn`）でも既定の `temperature` 上書きを外してこのプリセットを使い、`thinking: off` に従い `enable_thinking: False`（`fast`）を強制する（従来の固定 `0.2` や誤った `enable_thinking: True` 送出は探索ループや 608 秒の隠し思考暴走を誘発した）。また Bonsai 2.5 はハイブリッド線形 Attention 層を持ち `repeat-penalty=1.0`・`repeat_last_n=64`（既定）では 1 ターンを超えるツール反復にペナルティが届かないため、`cirka` がループをブロックした後は次のファイル編集で `edit_epoch` が進むまで llama.cpp 側へ一時的な `repeat_penalty=1.10`・`repeat_last_n=512`（KV キャッシュを壊さず、元の `presence-penalty=1.5` と競合しにくい値）を維持する。
 - ルータのプリセットにも節として入れる（検索の代理リーダーと同じファイルを参照し、二重に置かない）。
 - Bonsai 2.5 では tool calling とコーディングエージェント性能が大きく上がった（配布元評価: tool calling 平均 67.0→77.2、SWE-bench Verified 60.8→75.6）。検閲解除版は、Apache-2.0 で residual-projection 重み abliteration を行った `AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`（PTQ1_0）を選んだ（`dealignai` 版は外部エンドポイント提供を禁じる独自ライセンス、`Kujira` の CHiPS 版は PTQ1_0 無し・作者欠陥警告中のため採らなかった）。同じ `prism-b12232-f702476` での 3 回反復計測でも、48 層の線形 Attention の `ssm_alpha` / `ssm_beta` が F32 になったことで RSS が約 45MB 増える一方、decode 11.7 tok/s（Bonsai 2 abliterated は 11.4 tok/s）、prefill 30.1 tok/s（同 26.5 tok/s）と速くなった。
 - macOS の確認機では空きディスクが少なく Qwen が入らないため、Bonsai が推論・タグ生成の両方を担った。Bonsai はタグの JSON を正しく返し（`split mode=json`）、検索の計画・統合と cirka の作業も完了した。v0.14.2 で確認機も Bonsai 2.5 27B abliterated（同じ GGUF、`prism-b12232-f702476` Metal）に替えた。Apple M4 での 3 回反復計測は decode 10.02 tok/s（Bonsai 2 は 9.77 tok/s）、prefill 30.9 tok/s（同じ）、RSS 約 6.94GB（+47MB）で、ほぼ同じ速さのまま tool calling の改善を受け取れる。タグの JSON（`split mode=json`）、検索の代理リーダー、`/coder/turn` の tool call も確かめた。

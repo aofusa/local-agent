@@ -51,7 +51,7 @@ pub enum TurnEvent {
     Thinking(String),
     Token(String),
     ToolCall(ToolCall),
-    Done { finish_reason: String, input_tokens: u64, output_tokens: u64 },
+    Done { finish_reason: String, input_tokens: u64, output_tokens: u64, mode: Option<String> },
     Error { message: String, code: String },
     /// Nothing arrived for a moment (not from the host: lets the terminal animate its spinner).
     Tick,
@@ -64,6 +64,8 @@ pub struct TurnReply {
     pub finish_reason: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// The effective mode ("fast" | "think") resolved by the host on this turn.
+    pub resolved_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +173,7 @@ pub fn parse_turn_event(event: &str, data: &str) -> Option<TurnEvent> {
                 finish_reason: s("finish_reason"),
                 input_tokens: usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0),
                 output_tokens: usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0),
+                mode: v.get("mode").and_then(Value::as_str).filter(|m| !m.is_empty()).map(String::from),
             }
         }
         "error" => TurnEvent::Error { message: s("message"), code: s("code") },
@@ -186,11 +189,12 @@ pub fn fold_events(events: &[TurnEvent]) -> Result<TurnReply, HostError> {
         match event {
             TurnEvent::Token(t) => reply.text.push_str(t),
             TurnEvent::ToolCall(c) => reply.tool_calls.push(c.clone()),
-            TurnEvent::Done { finish_reason, input_tokens, output_tokens } => {
+            TurnEvent::Done { finish_reason, input_tokens, output_tokens, mode } => {
                 done = true;
                 reply.finish_reason = finish_reason.clone();
                 reply.input_tokens = *input_tokens;
                 reply.output_tokens = *output_tokens;
+                reply.resolved_mode = mode.clone();
             }
             TurnEvent::Error { message, code } => {
                 return Err(if code == "context_overflow" {
@@ -502,11 +506,12 @@ mod tests {
         let ok = fold_events(&[
             TurnEvent::Token("a".into()),
             call,
-            TurnEvent::Done { finish_reason: "tool_calls".into(), input_tokens: 1, output_tokens: 2 },
+            TurnEvent::Done { finish_reason: "tool_calls".into(), input_tokens: 1, output_tokens: 2, mode: Some("fast".into()) },
         ])
         .unwrap();
         assert_eq!(ok.tool_calls.len(), 1);
         assert_eq!(ok.text, "a");
+        assert_eq!(ok.resolved_mode.as_deref(), Some("fast"));
         let overflow = fold_events(&[TurnEvent::Error { message: "m".into(), code: "context_overflow".into() }]);
         assert!(matches!(overflow, Err(HostError::ContextOverflow(_))));
     }

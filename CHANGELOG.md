@@ -26,6 +26,14 @@
     - ベースライン（`main` `80af064`・`bonsai-2.5-27b-abliterated`）: 失敗（26 ターン・約 28 分・`web_search` 2 回・8080 競合の無限 `curl` ループで手動中断）。
     - 改善後最終版（`19cd02e`）: `bonsai-2.5-27b-abliterated` 3 回反復 3/3 合格（中央値 31 ターン・909 秒、範囲 28〜52 ターン・856〜2,172 秒、`web_search` 0 回）、`psmux` 実プロジェクト E2E 合格（55 ターン・1,717 秒）、`qwen3.8-27b-abliterated` 回帰検証合格（50 ターン・3,414 秒）。全 5 実行とも独立 HTTP 再検証（静的配信・echo・日本語 UTF-8・404・残存プロセス 0）を通過。
   - テスト: `uv run pytest` 782 passed / 2 skipped、`client/` の `cargo test` 97 passed、`cargo clippy --all-targets -- -D warnings` 警告なし。
+- `cirka` 他タスク横断ベンチマークと追加信頼性修正（2026-12-03、`feat/cirka-cross-task-bench`）:
+  - `src/furry_agent/coder_gate.py`: `settings.llm_thinking == False` のモデル（Bonsai 2.5 等）に `enable_thinking: False`（`effective_mode = fast`）を強制。思考有効モデルで思考が `max_tokens` を消費して空応答になった場合は `think=False` で 1 回自動再試行し、SSE `done.mode` へ実効モードを返す。
+  - `client/src/host.rs`・`client/src/agent.rs`: `done.mode` を `TurnReply.resolved_mode` に取り込み、`Mode::Auto` の解決モードをリクエスト内でピン留め（ユーザーリダイレクトによる途中 `think -> fast` KV キャッシュ破棄を防止、ホスト側 `fast` フォールバック時は残りターンも `fast` に降格維持）。空応答を `StopReason::Completed` にせず `fast` で 1 回再試行（連発時は `HostError`）。`blocked_in_epoch` を導入し、ファイル編集成功まで `repeat_penalty=1.10` を維持しつつ 4 回到達で `LoopDetected` 停止することで `read_file <-> blocked bash` の 2 ターン周期振動を解消。
+  - 実機ベンチマーク（8 タスク横断：`T1` Rust バグ修正、`T2` Python リファクタ＋CLI、`T3` SQLite ETL 冪等性、`T4` Git 非破壊バグ修正、`T5` CRLF/UTF-8 ログ解析、`T6` Rust 10 万件性能最適化、`T7` 読取専用監査、`T8` 永続化 HTTP KV サーバ、Windows ROG Ally X・`prism-b12232-f702476`）:
+    - `bonsai-2.5-27b-abliterated` 8 タスク横断: 修正前（`a426547`）**6/8 PASS（75%）**（`T2`・`T5` 空応答失敗、`T3` 1,061.7s、`T8` 66 ターン / 3,656.9s / 5 blocks）→ 修正後 **8/8 PASS（100%）**（`T2` PASS 882.3s、`T5` PASS 491.2s、`T3` PASS 674.7s、`T8` 6 ターン / 427.0s / 0 blocks）。
+    - `bonsai-2.5-27b-abliterated` 代表 4 タスク 3 回反復（最終修正後）: **12/12 PASS（100%）**（`T1` 中央値 14T / 565.6s、`T2` 中央値 22T / 882.3s、`T5` 中央値 13T / 491.2s、`T8` 中央値 9T / 592.1s・ベースライン比 6.2 倍高速化、全件残留プロセス 0）。`psmux` ペイン `0:0.0` での対話 TUI ライブ検証（`T5`）も独立採点 PASS。
+    - `qwen3.8-27b-abliterated` クロスモデル回帰: **3/3 PASS（100%）**（`T1` `auto→fast` 21T / 2,043.2s、`T7` `auto→fast` 5T / 574.0s、`T2` `fast` 21T / 1,601.6s、全件ブロック 0・残留プロセス 0）。また `T2` `auto→think` で Turn 6 の思考上限到達→`coder_gate` `fast` 自動再試行による回復を実機確認。
+  - テスト: `uv run pytest` 784 passed / 2 skipped、`client/` の `cargo test` 101 passed、`cargo clippy --all-targets -- -D warnings` 警告なし。
 
 ## v0.14.2 — 確認機（Mac）の Bonsai 2.5 27B への更新
 

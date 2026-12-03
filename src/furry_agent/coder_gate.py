@@ -206,9 +206,10 @@ def apply_chunk(chunk: dict, out: Collected) -> tuple[str, str]:
 
 
 async def stream_llm(client: LlamaRouter, turn: Turn, max_tokens: int, timeout_s: float,
-                          transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[dict]:
+                          transport: httpx.AsyncBaseTransport | None = None,
+                          *, think: bool | None = None) -> AsyncIterator[dict]:
     """The parsed chunks of one streamed Chat Completions call. A refused start (HTTP error) is retried once."""
-    think = turn.mode == modes.THINK
+    think = (turn.mode == modes.THINK) if think is None else think
     body: dict[str, Any] = {"messages": turn.messages, "max_tokens": max_tokens,
                             "stream": True, "stream_options": {"include_usage": True}}
     if turn.temperature is not None:
@@ -295,6 +296,9 @@ async def run_turn(turn: Turn, settings: ChatSettings, *, client: LlamaRouter | 
                   LlamaRouter(client.base_url, settings.llm_model, settings.idle_timeout_s))
     token = None
     started = time.monotonic()
+    # A model with catalog "thinking": "off" (settings.llm_thinking == False, e.g. Bonsai 2.5) must never receive
+    # enable_thinking=True even when auto/user mode asks for "think" (same rule as chat_common._ask).
+    effective_mode = turn.mode if settings.llm_thinking else modes.FAST
     try:
         max_tokens, estimate = budget(turn, settings, client)
         async for item in _acquire(settings, comfy_config):
@@ -303,13 +307,28 @@ async def run_turn(turn: Turn, settings: ChatSettings, *, client: LlamaRouter | 
             else:
                 yield sse("status", item)
         out = Collected()
-        async for chunk in stream_llm(client, turn, max_tokens, settings.idle_timeout_s, transport):
+        think = effective_mode == modes.THINK
+        async for chunk in stream_llm(client, turn, max_tokens, settings.idle_timeout_s, transport, think=think):
             job_lock.renew(token)
             text, thinking = apply_chunk(chunk, out)
             if thinking:
                 yield sse("thinking", {"text": thinking})
             if text:
                 yield sse("token", {"text": text})
+        if think and not out.text.strip() and not out.calls:
+            # Thinking consumed the entire max_tokens budget with no visible answer or tool call: retry once in fast
+            # mode without thinking (same policy as chat_common._ask).
+            log.info("coder turn: thinking exhausted budget (finish=%s); retrying once without thinking",
+                     out.finish_reason)
+            effective_mode = modes.FAST
+            out = Collected()
+            async for chunk in stream_llm(client, turn, max_tokens, settings.idle_timeout_s, transport, think=False):
+                job_lock.renew(token)
+                text, thinking = apply_chunk(chunk, out)
+                if thinking:
+                    yield sse("thinking", {"text": thinking})
+                if text:
+                    yield sse("token", {"text": text})
         for n, call in sorted(out.calls.items()):
             yield sse("tool_call", {"id": call.id or f"call_{n + 1}", "name": call.name,
                                     "arguments": call.arguments or "{}"})
@@ -318,9 +337,9 @@ async def run_turn(turn: Turn, settings: ChatSettings, *, client: LlamaRouter | 
                  "output_tokens": out.usage.get("completion_tokens", 0)}
         # Sizes only: the workspace's text is never logged on the host.
         log.info("coder turn model=%s mode=%s messages=%d tools=%d calls=%d finish=%s tokens=%s seconds=%.1f",
-                 settings.inference_model or settings.llm_model, turn.mode, len(turn.messages), len(turn.tools),
+                 settings.inference_model or settings.llm_model, effective_mode, len(turn.messages), len(turn.tools),
                  len(out.calls), finish, usage["output_tokens"], time.monotonic() - started)
-        yield sse("done", {"finish_reason": finish, "usage": usage, "mode": turn.mode,
+        yield sse("done", {"finish_reason": finish, "usage": usage, "mode": effective_mode,
                             "model": settings.inference_model or settings.llm_model})
     except GateError as exc:
         log.info("coder turn failed code=%s: %s", exc.code, exc)

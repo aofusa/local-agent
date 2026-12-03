@@ -100,11 +100,17 @@ pub struct Agent<B: Brain> {
     pre_edit_calls: u32,
     /// Number of user-redirect course-correction messages injected in the current edit_epoch.
     redirects_in_epoch: u32,
+    /// Total blocked turns in the current edit_epoch (catches alternating read_file <-> blocked-call loops).
+    blocked_in_epoch: u32,
+    /// Effective mode ("fast" | "think") resolved by the host for the current request; pinned across turns so
+    /// injected user redirects never flip think <-> fast mid-request and bust the KV prefix cache.
+    pinned_mode: Option<String>,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
 const RECENT_CALL_WINDOW: usize = 16;
 const MAX_BLOCKED_TURNS: u32 = 3;
+const MAX_BLOCKED_IN_EPOCH: u32 = 4;
 
 impl<B: Brain> Agent<B> {
     pub fn new(brain: B, tools: ToolCtx, permission: Permission, mode: Mode, max_turns: u32, context_window: u32) -> Agent<B> {
@@ -131,6 +137,8 @@ impl<B: Brain> Agent<B> {
             recent_bash_skeletons: Vec::new(),
             pre_edit_calls: 0,
             redirects_in_epoch: 0,
+            blocked_in_epoch: 0,
+            pinned_mode: None,
         };
         agent.set_context_window(context_window);
         agent
@@ -181,17 +189,22 @@ impl<B: Brain> Agent<B> {
         }
         let mut messages = vec![Msg::system(system)];
         messages.extend(history);
+        let req_mode = match (&self.mode, &self.pinned_mode) {
+            (Mode::Auto, Some(m)) => m.clone(),
+            (_, Some(m)) if m == "fast" => m.clone(),
+            _ => self.mode.as_str().into(),
+        };
         let request = TurnRequest {
-            mode: self.mode.as_str().into(),
+            mode: req_mode,
             messages,
             tools,
             max_tokens: if self.blocked_turn_streak > 0 { self.reply_tokens().min(1024) } else { self.reply_tokens() },
             temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
-            // Apply a mild temporary span-wide repeat penalty only on recovery turns right after a loop block (0 KV-cache cost;
-            // kept at 1.10 so stacking with a model's preset presence_penalty does not cause prose degeneration).
-            repeat_penalty: (self.blocked_turn_streak > 0).then_some(1.10),
-            repeat_last_n: (self.blocked_turn_streak > 0).then_some(512),
+            // Keep mild repeat_penalty active after any loop block until a file edit advances edit_epoch (0 KV-cache cost;
+            // prevents read_file -> blocked-bash period-2 oscillation without risking prose degeneration).
+            repeat_penalty: (self.blocked_turn_streak > 0 || self.blocked_in_epoch > 0).then_some(1.10),
+            repeat_last_n: (self.blocked_turn_streak > 0 || self.blocked_in_epoch > 0).then_some(512),
         };
         (request, fit)
     }
@@ -208,8 +221,11 @@ impl<B: Brain> Agent<B> {
         self.recent_bash_skeletons.clear();
         self.pre_edit_calls = 0;
         self.redirects_in_epoch = 0;
+        self.blocked_in_epoch = 0;
+        self.pinned_mode = None;
         self.push(Msg::user(text));
         let mut turns = 0u32;
+        let mut empty_retries = 0u32;
         let reason = loop {
             if self.cancel.load(Ordering::SeqCst) {
                 break StopReason::Interrupted;
@@ -223,7 +239,32 @@ impl<B: Brain> Agent<B> {
                 Err(stop) => break stop,
             };
             ui.event(UiEvent::TurnEnd);
+            if self.mode == Mode::Auto {
+                // Pin Turn-1's resolved mode across the request, and honour host-side think -> fast fallback
+                // (e.g. after thinking exhausted max_tokens) so subsequent turns do not stall in thinking again.
+                match reply.resolved_mode.as_deref() {
+                    Some("fast") => self.pinned_mode = Some("fast".into()),
+                    Some("think") if self.pinned_mode.is_none() => self.pinned_mode = Some("think".into()),
+                    _ => {}
+                }
+            }
             let calls = reply.tool_calls.clone();
+            if calls.is_empty() && reply.text.trim().is_empty() {
+                // Never silently treat an empty assistant reply (e.g. thinking budget exhausted with finish=length)
+                // as Completed; retry once in fast mode without pushing a blank assistant message.
+                if empty_retries < 1 {
+                    empty_retries += 1;
+                    self.pinned_mode = Some(Mode::Fast.as_str().into());
+                    ui.event(UiEvent::Warn(
+                        "モデルが空の応答を返しました（思考トークン上限等）。fast モードで 1 回再試行します".into(),
+                    ));
+                    continue;
+                }
+                break StopReason::HostError(
+                    "モデルが空の応答を返しました（トークン上限等で回答が生成されませんでした）".into(),
+                );
+            }
+            empty_retries = 0;
             self.push(Msg::assistant(reply.text.clone(), calls.clone()));
             if calls.is_empty() {
                 if self.blocked_turn_streak > 0 && reply.finish_reason == "length" {
@@ -325,13 +366,16 @@ impl<B: Brain> Agent<B> {
         }
         if blocked_in_turn > 0 && ok_in_turn == 0 && !calls.is_empty() {
             self.blocked_turn_streak += 1;
+            self.blocked_in_epoch += 1;
             if self.blocked_turn_streak == 1 && self.redirects_in_epoch < 2 {
                 self.redirects_in_epoch += 1;
                 self.push(Msg::user(
                     "直前の呼び出しは反復のためブロックされました。未完了のタスクを確認し、同じコマンドを繰り返さず別のツールまたは別のコマンドで次の工程（実装・修正・または動作確認）へ進んでください。",
                 ));
             }
-            if self.blocked_turn_streak >= MAX_BLOCKED_TURNS && stop.is_none() {
+            if (self.blocked_turn_streak >= MAX_BLOCKED_TURNS || self.blocked_in_epoch >= MAX_BLOCKED_IN_EPOCH)
+                && stop.is_none()
+            {
                 stop = Some(StopReason::LoopDetected(
                     "同じ呼び出し（または反復サイクル）が連続してブロックされました".into(),
                 ));
@@ -490,6 +534,7 @@ impl<B: Brain> Agent<B> {
             self.tool_fail_streak = (String::new(), 0);
             self.pre_edit_calls = 0;
             self.redirects_in_epoch = 0;
+            self.blocked_in_epoch = 0;
             return out;
         }
         let mut skeleton_warned = false;
@@ -1211,6 +1256,104 @@ mod tests {
         let mut ui = ScriptedUi::default();
         let stop = a.run("x", &mut ui).await;
         assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn auto_mode_pins_resolved_mode_across_turns_including_redirects() {
+        let bad = |mode: &str| {
+            Ok(TurnReply {
+                tool_calls: vec![call("x", "read_file", r#"{"path":"missing.rs"}"#)],
+                finish_reason: "tool_calls".into(),
+                resolved_mode: Some(mode.into()),
+                ..Default::default()
+            })
+        };
+        let (mut a, dir) = agent(vec![bad("think"), bad("think"), bad("think"), text_reply("ok")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("長い設計依頼", &mut ui).await, StopReason::Completed);
+        // Turn 1 asks "auto"; once the host resolves "think", later turns stay pinned to "think" even after a short user redirect.
+        assert_eq!(a.brain.requests[0].mode, "auto");
+        assert_eq!(a.brain.requests[1].mode, "think");
+        assert_eq!(a.brain.requests[3].mode, "think");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn host_think_fallback_to_fast_downgrades_pinned_mode_for_remaining_turns() {
+        let turn = |mode: &str| {
+            Ok(TurnReply {
+                tool_calls: vec![call("x", "list_dir", "{}")],
+                finish_reason: "tool_calls".into(),
+                resolved_mode: Some(mode.into()),
+                ..Default::default()
+            })
+        };
+        // Turn 1 resolves "think", Turn 2 falls back to "fast" on host (e.g. thinking exhausted budget), Turn 3 must stay "fast".
+        let (mut a, dir) = agent(vec![turn("think"), turn("fast"), text_reply("done")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("長い設計依頼", &mut ui).await, StopReason::Completed);
+        assert_eq!(a.brain.requests[0].mode, "auto");
+        assert_eq!(a.brain.requests[1].mode, "think");
+        assert_eq!(a.brain.requests[2].mode, "fast");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn empty_reply_retries_in_fast_mode_instead_of_false_completed() {
+        let empty = || Ok(TurnReply { text: String::new(), finish_reason: "length".into(), resolved_mode: Some("think".into()), ..Default::default() });
+        let (mut a, dir) = agent(vec![empty(), text_reply("修正しました")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("設計して", &mut ui).await, StopReason::Completed);
+        assert_eq!(a.brain.requests.len(), 2);
+        assert_eq!(a.brain.requests[1].mode, "fast");
+        assert!(a.history.iter().all(|m| !(m.role == "assistant" && m.content.is_empty() && m.tool_calls.is_empty())));
+        // Two consecutive empty replies must stop with HostError instead of falsely claiming Completed.
+        let (mut b, dir2) = agent(vec![empty(), empty()], Permission::Default);
+        b.mode = Mode::Auto;
+        assert!(matches!(b.run("設計して", &mut ui).await, StopReason::HostError(m) if m.contains("空の応答")));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir2).ok();
+    }
+
+    #[tokio::test]
+    async fn alternating_read_and_blocked_call_keeps_repeat_penalty_and_stops_on_epoch_cap() {
+        let bad = || tools_reply(vec![call("b", "read_file", r#"{"path":"missing.rs"}"#)]);
+        let good = |p: &str| tools_reply(vec![call("g", "read_file", &format!(r#"{{"path":"{p}"}}"#))]);
+        let (mut a, dir) = agent(
+            vec![
+                bad(),
+                bad(),
+                // Block #1 in epoch 0 (streak=1, epoch=1)
+                bad(),
+                // Read succeeds -> resets streak to 0, but blocked_in_epoch stays 1 so repeat_penalty stays active!
+                good("a.txt"),
+                // Block #2 (epoch=2)
+                bad(),
+                good("b.txt"),
+                // Block #3 (epoch=3)
+                bad(),
+                good("c.txt"),
+                // Block #4 -> hits MAX_BLOCKED_IN_EPOCH (4) -> LoopDetected
+                bad(),
+            ],
+            Permission::Default,
+        );
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        std::fs::write(dir.join("c.txt"), "c").unwrap();
+        a.set_context_window(32768);
+        let mut ui = ScriptedUi::default();
+        let stop = a.run("x", &mut ui).await;
+        assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        // Turn index 3 is right after Block #1 (streak=1): max_tokens is capped to 1024 and repeat_penalty is active.
+        assert_eq!(a.brain.requests[3].max_tokens, 1024);
+        // Turn index 4 is right after good("a.txt") succeeded; repeat_penalty must still be active!
+        assert_eq!(a.brain.requests[4].repeat_penalty, Some(1.10));
+        assert_eq!(a.brain.requests[4].max_tokens, REPLY_TOKENS);
         std::fs::remove_dir_all(dir).ok();
     }
 
