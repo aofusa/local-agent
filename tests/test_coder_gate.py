@@ -298,3 +298,36 @@ async def test_repeat_penalty_is_optional_and_llama_only():
     finally:
         app.state.llm.template_kwargs = True
     assert "repeat_penalty" not in lm.bodies[2] and "repeat_last_n" not in lm.bodies[2]
+
+
+async def test_thinking_off_model_forces_fast_mode(monkeypatch):
+    monkeypatch.delenv("DEFAULT_INFERENCE_MODEL", raising=False)
+    lm = LM(_chunks({"content": "ok"}), _chunks({"content": "ok2"}))
+    # Bonsai 2.5 has thinking="off" in config/host_models.json: both explicit "think" and long "auto" must stay fast.
+    long_prompt = [{"role": "user", "content": "計算と設計を見直してください。" * 30}]
+    status1, raw1 = await _post(_app(lm), {"mode": "think", "messages": MESSAGES,
+                                           "inference_model": "bonsai-2.5-27b-abliterated"})
+    status2, raw2 = await _post(_app(lm), {"mode": "auto", "messages": long_prompt,
+                                           "inference_model": "bonsai-2.5-27b-abliterated"})
+    assert status1 == 200 and status2 == 200
+    assert lm.bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert lm.bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert [d for e, d in _events(raw1) if e == "done"][0]["mode"] == "fast"
+    assert [d for e, d in _events(raw2) if e == "done"][0]["mode"] == "fast"
+
+
+async def test_think_mode_retries_fast_when_thinking_exhausts_budget():
+    # First call spends all tokens on reasoning (empty content, no tool calls, finish=length); gate retries with thinking=False.
+    lm = LM(
+        _chunks({"reasoning": "長い思考..."}, finish="length"),
+        _chunks({"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "grep", "arguments": '{"pattern":"x"}'}}]},
+                finish="tool_calls"),
+    )
+    status, raw = await _post(_app(lm), {"mode": "think", "messages": MESSAGES, "tools": TOOLS})
+    assert status == 200
+    assert len(lm.bodies) == 2
+    assert lm.bodies[0]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert lm.bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
+    events = _events(raw)
+    assert ("tool_call", {"id": "c1", "name": "grep", "arguments": '{"pattern":"x"}'}) in events
+    assert [d for e, d in events if e == "done"][0]["mode"] == "fast"

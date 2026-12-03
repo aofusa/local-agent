@@ -100,6 +100,9 @@ pub struct Agent<B: Brain> {
     pre_edit_calls: u32,
     /// Number of user-redirect course-correction messages injected in the current edit_epoch.
     redirects_in_epoch: u32,
+    /// Effective mode ("fast" | "think") resolved by the host for the current request; pinned across turns so
+    /// injected user redirects never flip think <-> fast mid-request and bust the KV prefix cache.
+    pinned_mode: Option<String>,
 }
 
 pub const REPLY_TOKENS: u32 = 4096;
@@ -131,6 +134,7 @@ impl<B: Brain> Agent<B> {
             recent_bash_skeletons: Vec::new(),
             pre_edit_calls: 0,
             redirects_in_epoch: 0,
+            pinned_mode: None,
         };
         agent.set_context_window(context_window);
         agent
@@ -181,8 +185,13 @@ impl<B: Brain> Agent<B> {
         }
         let mut messages = vec![Msg::system(system)];
         messages.extend(history);
+        let req_mode = match (&self.mode, &self.pinned_mode) {
+            (Mode::Auto, Some(m)) => m.clone(),
+            (_, Some(m)) if m == "fast" => m.clone(),
+            _ => self.mode.as_str().into(),
+        };
         let request = TurnRequest {
-            mode: self.mode.as_str().into(),
+            mode: req_mode,
             messages,
             tools,
             max_tokens: if self.blocked_turn_streak > 0 { self.reply_tokens().min(1024) } else { self.reply_tokens() },
@@ -208,8 +217,10 @@ impl<B: Brain> Agent<B> {
         self.recent_bash_skeletons.clear();
         self.pre_edit_calls = 0;
         self.redirects_in_epoch = 0;
+        self.pinned_mode = None;
         self.push(Msg::user(text));
         let mut turns = 0u32;
+        let mut empty_retries = 0u32;
         let reason = loop {
             if self.cancel.load(Ordering::SeqCst) {
                 break StopReason::Interrupted;
@@ -223,7 +234,28 @@ impl<B: Brain> Agent<B> {
                 Err(stop) => break stop,
             };
             ui.event(UiEvent::TurnEnd);
+            if self.mode == Mode::Auto && self.pinned_mode.is_none() {
+                if let Some(m) = reply.resolved_mode.as_deref().filter(|m| *m == "fast" || *m == "think") {
+                    self.pinned_mode = Some(m.to_string());
+                }
+            }
             let calls = reply.tool_calls.clone();
+            if calls.is_empty() && reply.text.trim().is_empty() {
+                // Never silently treat an empty assistant reply (e.g. thinking budget exhausted with finish=length)
+                // as Completed; retry once in fast mode without pushing a blank assistant message.
+                if empty_retries < 1 {
+                    empty_retries += 1;
+                    self.pinned_mode = Some(Mode::Fast.as_str().into());
+                    ui.event(UiEvent::Warn(
+                        "モデルが空の応答を返しました（思考トークン上限等）。fast モードで 1 回再試行します".into(),
+                    ));
+                    continue;
+                }
+                break StopReason::HostError(
+                    "モデルが空の応答を返しました（トークン上限等で回答が生成されませんでした）".into(),
+                );
+            }
+            empty_retries = 0;
             self.push(Msg::assistant(reply.text.clone(), calls.clone()));
             if calls.is_empty() {
                 if self.blocked_turn_streak > 0 && reply.finish_reason == "length" {
@@ -1212,6 +1244,45 @@ mod tests {
         let stop = a.run("x", &mut ui).await;
         assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn auto_mode_pins_resolved_mode_across_turns_including_redirects() {
+        let bad = |mode: &str| {
+            Ok(TurnReply {
+                tool_calls: vec![call("x", "read_file", r#"{"path":"missing.rs"}"#)],
+                finish_reason: "tool_calls".into(),
+                resolved_mode: Some(mode.into()),
+                ..Default::default()
+            })
+        };
+        let (mut a, dir) = agent(vec![bad("think"), bad("think"), bad("think"), text_reply("ok")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("長い設計依頼", &mut ui).await, StopReason::Completed);
+        // Turn 1 asks "auto"; once the host resolves "think", later turns stay pinned to "think" even after a short user redirect.
+        assert_eq!(a.brain.requests[0].mode, "auto");
+        assert_eq!(a.brain.requests[1].mode, "think");
+        assert_eq!(a.brain.requests[3].mode, "think");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn empty_reply_retries_in_fast_mode_instead_of_false_completed() {
+        let empty = || Ok(TurnReply { text: String::new(), finish_reason: "length".into(), resolved_mode: Some("think".into()), ..Default::default() });
+        let (mut a, dir) = agent(vec![empty(), text_reply("修正しました")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("設計して", &mut ui).await, StopReason::Completed);
+        assert_eq!(a.brain.requests.len(), 2);
+        assert_eq!(a.brain.requests[1].mode, "fast");
+        assert!(a.history.iter().all(|m| !(m.role == "assistant" && m.content.is_empty() && m.tool_calls.is_empty())));
+        // Two consecutive empty replies must stop with HostError instead of falsely claiming Completed.
+        let (mut b, dir2) = agent(vec![empty(), empty()], Permission::Default);
+        b.mode = Mode::Auto;
+        assert!(matches!(b.run("設計して", &mut ui).await, StopReason::HostError(m) if m.contains("空の応答")));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir2).ok();
     }
 
     #[tokio::test]
