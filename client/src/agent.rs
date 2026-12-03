@@ -239,9 +239,13 @@ impl<B: Brain> Agent<B> {
                 Err(stop) => break stop,
             };
             ui.event(UiEvent::TurnEnd);
-            if self.mode == Mode::Auto && self.pinned_mode.is_none() {
-                if let Some(m) = reply.resolved_mode.as_deref().filter(|m| *m == "fast" || *m == "think") {
-                    self.pinned_mode = Some(m.to_string());
+            if self.mode == Mode::Auto {
+                // Pin Turn-1's resolved mode across the request, and honour host-side think -> fast fallback
+                // (e.g. after thinking exhausted max_tokens) so subsequent turns do not stall in thinking again.
+                match reply.resolved_mode.as_deref() {
+                    Some("fast") => self.pinned_mode = Some("fast".into()),
+                    Some("think") if self.pinned_mode.is_none() => self.pinned_mode = Some("think".into()),
+                    _ => {}
                 }
             }
             let calls = reply.tool_calls.clone();
@@ -1273,6 +1277,27 @@ mod tests {
         assert_eq!(a.brain.requests[0].mode, "auto");
         assert_eq!(a.brain.requests[1].mode, "think");
         assert_eq!(a.brain.requests[3].mode, "think");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn host_think_fallback_to_fast_downgrades_pinned_mode_for_remaining_turns() {
+        let turn = |mode: &str| {
+            Ok(TurnReply {
+                tool_calls: vec![call("x", "list_dir", "{}")],
+                finish_reason: "tool_calls".into(),
+                resolved_mode: Some(mode.into()),
+                ..Default::default()
+            })
+        };
+        // Turn 1 resolves "think", Turn 2 falls back to "fast" on host (e.g. thinking exhausted budget), Turn 3 must stay "fast".
+        let (mut a, dir) = agent(vec![turn("think"), turn("fast"), text_reply("done")], Permission::Default);
+        a.mode = Mode::Auto;
+        let mut ui = ScriptedUi::default();
+        assert_eq!(a.run("長い設計依頼", &mut ui).await, StopReason::Completed);
+        assert_eq!(a.brain.requests[0].mode, "auto");
+        assert_eq!(a.brain.requests[1].mode, "think");
+        assert_eq!(a.brain.requests[2].mode, "fast");
         std::fs::remove_dir_all(dir).ok();
     }
 
