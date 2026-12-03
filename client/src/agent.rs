@@ -100,6 +100,8 @@ pub struct Agent<B: Brain> {
     pre_edit_calls: u32,
     /// Number of user-redirect course-correction messages injected in the current edit_epoch.
     redirects_in_epoch: u32,
+    /// Total blocked turns in the current edit_epoch (catches alternating read_file <-> blocked-call loops).
+    blocked_in_epoch: u32,
     /// Effective mode ("fast" | "think") resolved by the host for the current request; pinned across turns so
     /// injected user redirects never flip think <-> fast mid-request and bust the KV prefix cache.
     pinned_mode: Option<String>,
@@ -108,6 +110,7 @@ pub struct Agent<B: Brain> {
 pub const REPLY_TOKENS: u32 = 4096;
 const RECENT_CALL_WINDOW: usize = 16;
 const MAX_BLOCKED_TURNS: u32 = 3;
+const MAX_BLOCKED_IN_EPOCH: u32 = 4;
 
 impl<B: Brain> Agent<B> {
     pub fn new(brain: B, tools: ToolCtx, permission: Permission, mode: Mode, max_turns: u32, context_window: u32) -> Agent<B> {
@@ -134,6 +137,7 @@ impl<B: Brain> Agent<B> {
             recent_bash_skeletons: Vec::new(),
             pre_edit_calls: 0,
             redirects_in_epoch: 0,
+            blocked_in_epoch: 0,
             pinned_mode: None,
         };
         agent.set_context_window(context_window);
@@ -197,10 +201,10 @@ impl<B: Brain> Agent<B> {
             max_tokens: if self.blocked_turn_streak > 0 { self.reply_tokens().min(1024) } else { self.reply_tokens() },
             temperature: None,
             inference_model: self.tools.config.inference_model.clone(),
-            // Apply a mild temporary span-wide repeat penalty only on recovery turns right after a loop block (0 KV-cache cost;
-            // kept at 1.10 so stacking with a model's preset presence_penalty does not cause prose degeneration).
-            repeat_penalty: (self.blocked_turn_streak > 0).then_some(1.10),
-            repeat_last_n: (self.blocked_turn_streak > 0).then_some(512),
+            // Keep mild repeat_penalty active after any loop block until a file edit advances edit_epoch (0 KV-cache cost;
+            // prevents read_file -> blocked-bash period-2 oscillation without risking prose degeneration).
+            repeat_penalty: (self.blocked_turn_streak > 0 || self.blocked_in_epoch > 0).then_some(1.10),
+            repeat_last_n: (self.blocked_turn_streak > 0 || self.blocked_in_epoch > 0).then_some(512),
         };
         (request, fit)
     }
@@ -217,6 +221,7 @@ impl<B: Brain> Agent<B> {
         self.recent_bash_skeletons.clear();
         self.pre_edit_calls = 0;
         self.redirects_in_epoch = 0;
+        self.blocked_in_epoch = 0;
         self.pinned_mode = None;
         self.push(Msg::user(text));
         let mut turns = 0u32;
@@ -357,13 +362,16 @@ impl<B: Brain> Agent<B> {
         }
         if blocked_in_turn > 0 && ok_in_turn == 0 && !calls.is_empty() {
             self.blocked_turn_streak += 1;
+            self.blocked_in_epoch += 1;
             if self.blocked_turn_streak == 1 && self.redirects_in_epoch < 2 {
                 self.redirects_in_epoch += 1;
                 self.push(Msg::user(
                     "直前の呼び出しは反復のためブロックされました。未完了のタスクを確認し、同じコマンドを繰り返さず別のツールまたは別のコマンドで次の工程（実装・修正・または動作確認）へ進んでください。",
                 ));
             }
-            if self.blocked_turn_streak >= MAX_BLOCKED_TURNS && stop.is_none() {
+            if (self.blocked_turn_streak >= MAX_BLOCKED_TURNS || self.blocked_in_epoch >= MAX_BLOCKED_IN_EPOCH)
+                && stop.is_none()
+            {
                 stop = Some(StopReason::LoopDetected(
                     "同じ呼び出し（または反復サイクル）が連続してブロックされました".into(),
                 ));
@@ -522,6 +530,7 @@ impl<B: Brain> Agent<B> {
             self.tool_fail_streak = (String::new(), 0);
             self.pre_edit_calls = 0;
             self.redirects_in_epoch = 0;
+            self.blocked_in_epoch = 0;
             return out;
         }
         let mut skeleton_warned = false;
@@ -1283,6 +1292,44 @@ mod tests {
         assert!(matches!(b.run("設計して", &mut ui).await, StopReason::HostError(m) if m.contains("空の応答")));
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(dir2).ok();
+    }
+
+    #[tokio::test]
+    async fn alternating_read_and_blocked_call_keeps_repeat_penalty_and_stops_on_epoch_cap() {
+        let bad = || tools_reply(vec![call("b", "read_file", r#"{"path":"missing.rs"}"#)]);
+        let good = |p: &str| tools_reply(vec![call("g", "read_file", &format!(r#"{{"path":"{p}"}}"#))]);
+        let (mut a, dir) = agent(
+            vec![
+                bad(),
+                bad(),
+                // Block #1 in epoch 0 (streak=1, epoch=1)
+                bad(),
+                // Read succeeds -> resets streak to 0, but blocked_in_epoch stays 1 so repeat_penalty stays active!
+                good("a.txt"),
+                // Block #2 (epoch=2)
+                bad(),
+                good("b.txt"),
+                // Block #3 (epoch=3)
+                bad(),
+                good("c.txt"),
+                // Block #4 -> hits MAX_BLOCKED_IN_EPOCH (4) -> LoopDetected
+                bad(),
+            ],
+            Permission::Default,
+        );
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        std::fs::write(dir.join("c.txt"), "c").unwrap();
+        a.set_context_window(32768);
+        let mut ui = ScriptedUi::default();
+        let stop = a.run("x", &mut ui).await;
+        assert!(matches!(stop, StopReason::LoopDetected(_)), "{stop:?}");
+        // Turn index 3 is right after Block #1 (streak=1): max_tokens is capped to 1024 and repeat_penalty is active.
+        assert_eq!(a.brain.requests[3].max_tokens, 1024);
+        // Turn index 4 is right after good("a.txt") succeeded; repeat_penalty must still be active!
+        assert_eq!(a.brain.requests[4].repeat_penalty, Some(1.10));
+        assert_eq!(a.brain.requests[4].max_tokens, REPLY_TOKENS);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
