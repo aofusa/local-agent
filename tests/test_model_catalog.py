@@ -29,7 +29,7 @@ def _raw(**changes):
 def test_shipped_catalog_lists_the_requested_models():
     catalog = mc.load_catalog()
     assert list(catalog.inference) == [
-        "qwen3.8-27b-abliterated", "qwen4-35b-a3b-abliterated", "muse-glimmer-1.5-30b-uncensored",
+        "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated", "muse-glimmer-1.5-30b-uncensored",
         "bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
     assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:4]
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
@@ -54,7 +54,7 @@ def test_shipped_catalog_lists_the_requested_models():
 
 def test_defaults_are_the_first_entries_or_the_env(monkeypatch):
     catalog = mc.load_catalog()
-    assert mc.default_ids(catalog) == {"inference": "qwen3.8-27b-abliterated", "image": "yiffinhell-vantablack",
+    assert mc.default_ids(catalog) == {"inference": "qwen4-35b-a3b-abliterated", "image": "yiffinhell-vantablack",
                                        "video": "wan22-i2v-a14b-q3"}
     monkeypatch.setenv("DEFAULT_IMAGE_MODEL", "wulver")
     assert mc.resolve_image(None, catalog).id == "wulver"

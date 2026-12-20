@@ -37,7 +37,7 @@ WORKFLOWS = ROOT / "workflows"
 # The llama.cpp router (scripts/start-llm.ps1) and the model name of its preset (scripts/setup-llm.ps1 writes both
 # to .env and regenerates the workflows when they differ).
 LLM_URL = os.environ.get("LLM_URL") or "http://127.0.0.1:8080/v1"
-LLM_MODEL = os.environ.get("LLM_MODEL") or "qwen3.8-27b-abliterated"
+LLM_MODEL = os.environ.get("LLM_MODEL") or "qwen4-35b-a3b-abliterated"
 CKPT_NAME = "yiffInHell_yihVANTABLACK.safetensors"
 REF_PLACEHOLDER = "furry_ja_ref.png"
 REF_JOIN_DELIMITER = "\n\n[Reference image tags]\n"

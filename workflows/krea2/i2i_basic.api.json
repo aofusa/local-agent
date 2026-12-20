@@ -3,7 +3,7 @@
     "class_type": "LMConnectLMStudioBackend",
     "inputs": {
       "base_url": "http://127.0.0.1:8080/v1",
-      "model": "qwen3.8-27b-abliterated",
+      "model": "qwen4-35b-a3b-abliterated",
       "connect_timeout_seconds": 10,
       "read_timeout_seconds": 600,
       "stream": true,
@@ -226,7 +226,7 @@
     "class_type": "LMConnectLMStudioBackend",
     "inputs": {
       "base_url": "http://127.0.0.1:8080/v1",
-      "model": "qwen3.8-27b-abliterated",
+      "model": "qwen4-35b-a3b-abliterated",
       "connect_timeout_seconds": 10,
       "read_timeout_seconds": 600,
       "stream": true,
