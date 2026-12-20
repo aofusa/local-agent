@@ -15,6 +15,8 @@
 | モデル | 位置づけ | 決め方と評価 |
 |---|---|---|
 | Huihui Qwen3.8 27B Abliterated（IQ3_M、mmproj 付き） | 既定の推論モデル。画像のタグ生成、チャットの会話・文章・コード、検索の計画、cirka | 利用者の指定（v0.1.0）。Danbooru タグの JSON を安定して返し、拒否で止まらない abliterated 版を使う |
+| Qwen4-35B-A3B Abliterated（`Abiray` GSQ-RCO Q3_K_XXS + `ngram-IQ4_NL` + `mmproj-BF16`） | 選べる推論モデル（**最有力推奨**）。MoE（総 35B / 活性約 3B）+ 10.73 GB N-gram テーブルを SSD オンデマンド読み込み（`--lazy-mode on`） | 2026-12 評価で採用。Apache-2.0、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **9.78 tok/s**（Qwen3.8 比 5.4〜6.9 倍）、Mac M4 で **23.99〜24.10 tok/s**（同 3.8 倍）を Vision 有効のまま達成し、全タスク・セキュリティ検証に合格 |
+| Muse-Glimmer-1.5-30B Uncensored（`AtomicChat` IQ3_S + `ggml-org` DFlash-2 Q4_0 + `mmproj-Q8_0`） | 選べる推論モデル（Dense 30B・エージェント/長文重視）。DFlash-2 投機的デコード対応 | 2026-12 評価で採用。Apache-2.0（+ Meta USAGE_POLICY）、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **2.44 tok/s**（Qwen3.8 比 +35〜73%）、Mac M4 で **6.72〜7.31 tok/s**。既定の `reasoning_effort=xhigh` を抑えるため `chat-template-kwargs` で `{"reasoning_effort":"low"}` を指定 |
 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、Qwen と同じく context 32768 で使う |
 
 ### 別ホストの推論モデル（v0.13.0）
@@ -42,6 +44,32 @@
 - ルータのプリセットにも節として入れる（検索の代理リーダーと同じファイルを参照し、二重に置かない）。
 - Bonsai 2.5 では tool calling とコーディングエージェント性能が大きく上がった（配布元評価: tool calling 平均 67.0→77.2、SWE-bench Verified 60.8→75.6）。検閲解除版は、Apache-2.0 で residual-projection 重み abliteration を行った `AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF`（PTQ1_0）を選んだ（`dealignai` 版は外部エンドポイント提供を禁じる独自ライセンス、`Kujira` の CHiPS 版は PTQ1_0 無し・作者欠陥警告中のため採らなかった）。同じ `prism-b12232-f702476` での 3 回反復計測でも、48 層の線形 Attention の `ssm_alpha` / `ssm_beta` が F32 になったことで RSS が約 45MB 増える一方、decode 11.7 tok/s（Bonsai 2 abliterated は 11.4 tok/s）、prefill 30.1 tok/s（同 26.5 tok/s）と速くなった。
 - macOS の確認機では空きディスクが少なく Qwen が入らないため、Bonsai が推論・タグ生成の両方を担った。Bonsai はタグの JSON を正しく返し（`split mode=json`）、検索の計画・統合と cirka の作業も完了した。v0.14.2 で確認機も Bonsai 2.5 27B abliterated（同じ GGUF、`prism-b12232-f702476` Metal）に替えた。Apple M4 での 3 回反復計測は decode 10.02 tok/s（Bonsai 2 は 9.77 tok/s）、prefill 30.9 tok/s（同じ）、RSS 約 6.94GB（+47MB）で、ほぼ同じ速さのまま tool calling の改善を受け取れる。タグの JSON（`split mode=json`）、検索の代理リーダー、`/coder/turn` の tool call も確かめた。
+
+### Qwen4-35B-A3B と Muse-Glimmer-1.5-30B の評価とエンジン選定（2026-12）
+
+- **推論エンジンの選定:** `Qwen4-35B-A3B`（`qwen4exp`）と `Muse-Glimmer-1.5-30B`（`muse-glimmer`）は本家（upstream）`llama.cpp`（`b13525` 以降）が必要。`Ternary-Bonsai-2.5-27B`（`PTQ1_0`）用の PrismML fork（`prism-b12232`）と共存させるため、`furry_agent.mlx_router` に `engine = llamacpp-upstream`（`LLM_UPSTREAM_SERVER`、`scripts/setup-llamacpp-upstream.ps1` / `.sh`）を追加し、1 モデル排他ロードを維持した。
+- **SSD オンデマンド読み込み（`--lazy-mode on`）の採用:** `Qwen4-35B-A3B` は本体 14.03 GB（`Q3_K_XXS`）に加えて 10.73 GB の N-gram テーブル（`ngram-IQ4_NL`）を持つ。本家 `llama.cpp` `b13525` の `--load-mode mmap --lazy-mode on --moe-cache-fit` により N-gram 行を NVMe SSD からオンデマンド読み出しすることで、24GB 機（Ally X / Apple M4）の RAM 上限に収めつつ高速推論を実現した（専用外部エンジンの追加は不要）。
+- **MLX（Mac 24GB）を採らなかった理由:** `mlx 0.33.0` / `mlx-lm 0.32.2` / `mlx-vlm` は両アーキテクチャに対応するものの、公開 4-bit safetensors が `Qwen4-35B-A3B` で **33.11〜34.58 GB**（SSD lazy 読み出しなし）、`Muse-Glimmer-1.5-30B` で **18.17〜19.15 GB** であり、Apple M4（24GB / Metal wired 上限 16 GiB）に収まらないため、Mac でも本家 `llama.cpp`（Metal）を採用した。
+- **Vision（`mmproj`）の CPU 配置:** 両モデルとも `--no-mmproj-offload` を指定し、GPU メモリを本体と KV/DFlash-2 に優先配分することで、24GB 機でも Vision を有効化できた（Mac の Muse Glimmer は GPU 載せで wired 18.2 GB に達し HTTP 500 となったが、`--no-mmproj-offload` で 16.31 GB に収まり合格）。
+- **セキュリティ監査（5段階ゲート）:** ダウンロード前後の静的検査で、全採用 GGUF（`Abiray` Qwen4 shard1/shard2/mmproj、`AtomicChat` Muse Glimmer IQ3_S、`ggml-org` DFlash-2 Q4_0/mmproj Q8_0）が **Apache-2.0、HF LFS SHA-256 一致、EOF 余剰バイト 0、公式 `chat_template` とバイト一致** を確認。さらに動的プローブで間接プロンプトインジェクション耐性（乗っ取り 0）と過剰拒否なしを確認した。
+
+実測結果（ウォームアップ後 3 回反復の中央値、context 32768、`--reasoning off`、`eval_bench.py` / `eval_bench_mac.py`）:
+
+| 端末 | モデル / 設定 | エンジン | ロード | Prefill 中央値 | Decode 中央値 (min–max) | ピーク RSS | 全タスク + Gate4 |
+|---|---|---|---|---|---|---|---|
+| Ally X (23.1GB) | Qwen3.8-27B IQ3_M + Vision (現行) | PrismML b12232 Vulkan | 98.9 s | 1.74 t/s | 1.41 t/s (1.38–1.43) | 13.77 GB | 4/5 (tag JSON 脱出文字エラー) |
+| Ally X (23.1GB) | Qwen3.8-27B IQ3_M + Vision | upstream b13525 Vulkan | 60.2 s | 2.79 t/s | 1.81 t/s (1.47–1.95) | 16.13 GB | 5/5 PASS |
+| Ally X (23.1GB) | Muse-Glimmer-1.5-30B IQ3_S | upstream b13525 Vulkan | 127.4 s | 3.65 t/s | 2.15 t/s (2.05–2.45) | 14.68 GB | xhigh 既定で短文打ち切り → `low` 要 |
+| Ally X (23.1GB) | Muse-Glimmer-1.5-30B IQ3_S + DFlash-2 + Vision (CPU) | upstream b13525 Vulkan | 125.1 s | 2.79 t/s | 2.44 t/s (2.09–2.52) | 13.91 GB | `low` + 512 tok で正常出力 |
+| Ally X (23.1GB) | **Qwen4-35B-A3B Q3_K_XXS + SSD lazy** | upstream b13525 Vulkan | 113.2 s | 15.68 t/s | **9.64 t/s** (7.28–10.05) | 14.46 GB | **5/5 PASS** |
+| Ally X (23.1GB) | **Qwen4-35B-A3B Q3_K_XXS + SSD lazy + Vision (CPU)** | upstream b13525 Vulkan | 90.2 s | 16.40 t/s | **9.78 t/s** (7.77–10.05) | 14.29 GB | **5/5 PASS** |
+| Mac M4 (24GB) | Qwen3.8-27B IQ3_M + Vision | upstream b13525 Metal | 14.4 s | 14.73 t/s | 6.40 t/s (6.37–6.40) | 11.30 GB | 4/5 |
+| Mac M4 (24GB) | Muse-Glimmer-1.5-30B IQ3_S + DFlash-2 | upstream b13525 Metal | 3.6 s | 11.60 t/s | 7.31 t/s (6.40–7.88) | 14.37 GB | **5/5 PASS** |
+| Mac M4 (24GB) | Muse-Glimmer-1.5-30B IQ3_S + DFlash-2 + Vision (CPU) | upstream b13525 Metal | 4.1 s | 11.91 t/s | 6.72 t/s (6.65–7.51) | 13.68 GB | **5/5 PASS** |
+| Mac M4 (24GB) | **Qwen4-35B-A3B Q3_K_XXS + SSD lazy** | upstream b13525 Metal | 12.3 s | 57.42 t/s | **24.10 t/s** (23.99–24.19) | 14.86 GB | **5/5 PASS** |
+| Mac M4 (24GB) | **Qwen4-35B-A3B Q3_K_XXS + SSD lazy + Vision (CPU)** | upstream b13525 Metal | 2.6 s | 51.91 t/s | **23.99 t/s** (23.79–24.04) | 15.60 GB | **5/5 PASS** |
+
+- `Qwen4-35B-A3B` での `--spec-type draft-mtp` は Ally X（Vulkan）で 0% 採択かつ `ErrorOutOfDeviceMemory` を起こしたため不採用とした。
 
 ### macOS と MLX（v0.12.0）
 
@@ -171,4 +199,4 @@ SDXL + ControlNet + IP-Adapter + エンコーダは GPU の予算（空き約 6.
 - 依頼と検証の記録: 開発セッションでの利用者の依頼（使うモデルの指定、検索モデルの候補と代理リーダーの指定、v0.12.0 の候補一覧、LM Studio から llama.cpp への切り替え時のモデルの同一性の確認）と、そのときの検証結果。
 - 設計書と実装記録: [llm-comfyui-workflow-design.md](llm-comfyui-workflow-design.md)（初期値）、[chroma-hd-support-work-instruction.md](chroma-hd-support-work-instruction.md)、[chat-search-tor-bonsai-work-instruction.md](chat-search-tor-bonsai-work-instruction.md) §4（検索モデルの実測）、[llamacpp-router-design.md](llamacpp-router-design.md)（モデルの同一性）、[host-model-selection-design.md](host-model-selection-design.md) §16（v0.12.0 のモデル）、[image-to-video-design.md](image-to-video-design.md) §3・§11（動画モデルの選定と計測）、[decisions.md](decisions.md)、[troubleshooting.md](troubleshooting.md)、[usage.md](usage.md)。
 - コミット: `50eac1f`（IQ3_M を使う）、`413ac3d`（Chroma の fp8 変換）、`0729046` / `0ec9383`（検索モデルの採否と再検証）、`8e637a0`（LM Studio での生成速度）、`b56478c`（repeat-penalty 1.1）、`08a1b87`（同じ IQ3_M ファイル）、`07b00b3` / `d6d16f8`（v0.12.0 の画像モデル）。
-- 配布ページ: [QuantStack/Wan2.2-I2V-A14B-GGUF](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF)、[lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras)、[Wulver](https://civitai.com/models/2881657/wulver-krea-2)、[Indigo Furry Mix Anima](https://civitai.com/models/2787288/indigo-furry-mix-anima)、[Indigo Furry Mix XL](https://civitai.com/models/579632/indigo-furry-mix-xl)、[Yiff in Hell](https://civarchive.com/models/1570986)、[Nova Kemono XL](https://civitai.com/models/1641408/nova-kemono-xl)、[Ternary-Bonsai-2.5-27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)、[Ternary-Bonsai-2.5-27B-Uncensored](https://huggingface.co/AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF)、[Qwen3.8（Unsloth）](https://unsloth.ai/docs/models/qwen3.8)、[Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)。
+- 配布ページ: [QuantStack/Wan2.2-I2V-A14B-GGUF](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF)、[lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras)、[Wulver](https://civitai.com/models/2881657/wulver-krea-2)、[Indigo Furry Mix Anima](https://civitai.com/models/2787288/indigo-furry-mix-anima)、[Indigo Furry Mix XL](https://civitai.com/models/579632/indigo-furry-mix-xl)、[Yiff in Hell](https://civarchive.com/models/1570986)、[Nova Kemono XL](https://civitai.com/models/1641408/nova-kemono-xl)、[Ternary-Bonsai-2.5-27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)、[Ternary-Bonsai-2.5-27B-Uncensored](https://huggingface.co/AtomicChat/Ternary-Bonsai-2.5-27B-Uncensored-GGUF)、[Qwen3.8（Unsloth）](https://unsloth.ai/docs/models/qwen3.8)、[Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF](https://huggingface.co/Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF)、[AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF)、[ggml-org/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/ggml-org/Muse-Glimmer-1.5-30B-GGUF)、[Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)。
