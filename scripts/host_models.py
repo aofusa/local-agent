@@ -140,13 +140,26 @@ def preset(args) -> list[dict]:
             skipped.append({"id": model.id, "reason": f"GGUF がありません: {path}"})
             continue
         offload = model.gpu_offload if model.gpu_offload is not None else args.offload
+        if model.engine:
+            settings["engine"] = model.engine
         settings["model"] = path.resolve().as_posix()
         if model.gguf["catalog"] == "llm_model":
             mmproj = Path(args.qwen_mmproj) if args.qwen_mmproj else path.parent / spec["mmproj"]["file"]
             if model.vision and mmproj.exists():
                 settings["mmproj"] = mmproj.resolve().as_posix()
+        elif model.gguf["catalog"] == "downloads":
+            if model.vision and model.gguf.get("mmproj"):
+                mmproj = path.parent / model.gguf["mmproj"]
+                if mmproj.exists():
+                    settings["mmproj"] = mmproj.resolve().as_posix()
+            if model.gguf.get("draft"):
+                draft = path.parent / model.gguf["draft"]
+                if draft.exists():
+                    settings["model-draft"] = draft.resolve().as_posix()
         settings["ctx-size"] = model.context
-        settings["n-gpu-layers"] = _gpu_layers(path, offload)
+        auto_fit = model.params.get("fit") == "on" or bool(model.params.get("moe-cache-fit"))
+        if model.gpu_offload is not None or not auto_fit:
+            settings["n-gpu-layers"] = _gpu_layers(path, offload)
         settings.update(COMMON)
         settings.update(model.params)
         settings["sleep-idle-seconds"] = args.sleep_idle if args.sleep_idle is not None else spec.get("sleep_idle_s", 300)

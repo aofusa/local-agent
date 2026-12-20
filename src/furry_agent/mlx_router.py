@@ -177,9 +177,10 @@ class Child:
 
 class Router:
     def __init__(self, sections: list[Section], *, llama_server: str, mlx_python: str, logs_dir: Path,
-                 load_timeout_s: float = 1200.0):
+                 load_timeout_s: float = 1200.0, llama_upstream_server: str = ""):
         self.sections = {s.id: s for s in sections}
         self.llama_server, self.mlx_python, self.logs_dir = llama_server, mlx_python, logs_dir
+        self.llama_upstream_server = llama_upstream_server
         self.child: Child | None = None
         self.lock = asyncio.Lock()
         self.load_timeout_s = load_timeout_s
@@ -228,6 +229,9 @@ class Router:
         if section.engine == "mlx":
             argv = mlx_args(section, self.mlx_python, port)
             api_key = ""
+        elif section.engine == "llamacpp-upstream":
+            exe = self.llama_upstream_server or self.llama_server
+            argv = llama_args(section, exe, port, api_key)
         else:
             argv = llama_args(section, self.llama_server, port, api_key)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -374,12 +378,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--preset", required=True)
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--llama-server", default=os.environ.get("LLM_SERVER", ""))
+    parser.add_argument("--llama-upstream-server", default=os.environ.get("LLM_UPSTREAM_SERVER", ""))
     parser.add_argument("--mlx-python", default=os.environ.get("MLX_PYTHON", sys.executable))
     parser.add_argument("--logs", default=os.environ.get("LOGS_DIR", "logs"))
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     router = Router(read_preset(Path(args.preset)), llama_server=args.llama_server, mlx_python=args.mlx_python,
-                    logs_dir=Path(args.logs))
+                    logs_dir=Path(args.logs), llama_upstream_server=args.llama_upstream_server)
     log.info("router on %s:%s: %s", HOST, args.port, ", ".join(f"{s.id} ({s.engine})" for s in router.sections.values()))
     uvicorn.run(make_app(router), host=HOST, port=args.port, log_level="warning")
 

@@ -90,7 +90,10 @@ async def test_hosts_down_still_lists_everything(monkeypatch, tmp_path):
 
 async def test_disabled_ids_are_listed_but_unavailable(monkeypatch):
     monkeypatch.setenv("HOST_MODELS_DISABLE", "wulver")
-    status, body = await _get(Comfy(INFO), ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"])
+    status, body = await _get(Comfy(INFO), [
+        "qwen3.8-27b-abliterated", "qwen4-35b-a3b-abliterated",
+        "muse-glimmer-1.5-30b-uncensored", "bonsai-2.5-27b-abliterated",
+    ])
     wulver = next(m for m in body["image"] if m["id"] == "wulver")
     assert wulver["available"] is False and "HOST_MODELS_DISABLE" in wulver["reason"]
     assert all(m["available"] for m in body["inference"])

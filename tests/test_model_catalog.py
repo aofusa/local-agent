@@ -28,9 +28,14 @@ def _raw(**changes):
 
 def test_shipped_catalog_lists_the_requested_models():
     catalog = mc.load_catalog()
-    assert list(catalog.inference) == ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated",
-                                       "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
-    assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:2]
+    assert list(catalog.inference) == [
+        "qwen3.8-27b-abliterated", "qwen4-35b-a3b-abliterated", "muse-glimmer-1.5-30b-uncensored",
+        "bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
+    assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:4]
+    assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
+    assert catalog.inference["qwen4-35b-a3b-abliterated"].params.get("lazy-mode") == "on"
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("spec-type") == "draft-dflash2"
     files = {m.ckpt for m in catalog.image.values()}
     assert files == {
         "yiffInHell_yihVANTABLACK.safetensors", "yiffInHell_yihMETLLICTETR.safetensors",
@@ -145,9 +150,19 @@ def test_inference_availability_falls_back_to_files(tmp_path, monkeypatch):
     monkeypatch.setenv("BONSAI_MODELS_DIR", str(tmp_path))
     out = mc.inference_unavailable(catalog, None)
     assert "bonsai-2.5-27b-abliterated" in out
+    assert "qwen4-35b-a3b-abliterated" in out
+    assert "muse-glimmer-1.5-30b-uncensored" in out
     (tmp_path / "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf").write_bytes(b"x")
-    assert "bonsai-2.5-27b-abliterated" not in mc.inference_unavailable(catalog, None)
-    assert mc.inference_unavailable(catalog, ["qwen3.8-27b-abliterated", "bonsai-2.5-27b-abliterated"]) == {}
+    (tmp_path / "llm").mkdir()
+    (tmp_path / "llm" / "Qwen4-35B-A3B-Uncensored-GSQ-RCO-Q3_K_XXS-00001-of-00002.gguf").write_bytes(b"x")
+    (tmp_path / "llm" / "Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf").write_bytes(b"x")
+    avail = mc.inference_unavailable(catalog, None)
+    assert "bonsai-2.5-27b-abliterated" not in avail
+    assert "qwen4-35b-a3b-abliterated" not in avail
+    assert "muse-glimmer-1.5-30b-uncensored" not in avail
+    assert mc.inference_unavailable(catalog, [
+        "qwen3.8-27b-abliterated", "qwen4-35b-a3b-abliterated",
+        "muse-glimmer-1.5-30b-uncensored", "bonsai-2.5-27b-abliterated"]) == {}
 
 
 def test_every_image_family_has_its_map():

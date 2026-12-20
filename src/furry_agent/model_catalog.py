@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PATH = REPO_ROOT / "config" / "host_models.json"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 THINKING = ("qwen3", "off")
+ENGINES = ("", "llamacpp", "llamacpp-upstream")
 PROMPT_STYLES = {"danbooru": "tags", "prose": "prose"}
 # Sampler parameters an image entry may set (everything else in "params" is refused at load).
 IMAGE_PARAMS = {"steps": int, "cfg": float, "sampler_name": str, "scheduler": str, "width": int, "height": int,
@@ -93,6 +94,8 @@ class InferenceModel:
     gpu_offload: float | None = None
     # Set for a model on another host (no GGUF here, never a section of this host's router preset).
     endpoint: Endpoint | None = None
+    # Optional runtime engine selector ("llamacpp-upstream" for upstream llama.cpp alongside PrismML fork).
+    engine: str = ""
 
     @property
     def thinks(self) -> bool:
@@ -278,17 +281,22 @@ def parse_catalog(raw: dict) -> HostCatalog:
         if endpoint is not None:
             if gguf or item.get("mlx"):
                 raise CatalogError(f"{where}: endpoint のモデルに gguf / mlx は書けません（このホストでは動かしません）")
-        elif gguf.get("catalog") not in ("llm_model", "search_models") or (
-                gguf.get("catalog") == "search_models" and not gguf.get("id")):
-            raise CatalogError(f"{where}: gguf は {{\"catalog\": \"llm_model\"}} か "
-                               "{\"catalog\": \"search_models\", \"id\": ...} です（別ホストのモデルは endpoint）")
+        elif gguf.get("catalog") not in ("llm_model", "search_models", "downloads") or (
+                gguf.get("catalog") == "search_models" and not gguf.get("id")) or (
+                gguf.get("catalog") == "downloads" and not gguf.get("file")):
+            raise CatalogError(f"{where}: gguf は {{\"catalog\": \"llm_model\"}}、 "
+                               "{\"catalog\": \"search_models\", \"id\": ...} または "
+                               "{\"catalog\": \"downloads\", \"file\": ...} です（別ホストのモデルは endpoint）")
         thinking = item.get("thinking", "off")
         if thinking not in THINKING:
             raise CatalogError(f"{where}: thinking は {' / '.join(THINKING)} です")
+        engine = str(item.get("engine") or "").strip().lower()
+        if engine not in ENGINES:
+            raise CatalogError(f"{where}: engine は {' / '.join(e for e in ENGINES if e)} です（{engine!r}）")
         inference[model_id] = InferenceModel(
             model_id, str(item.get("label") or model_id), dict(gguf), int(item.get("context") or 4096), thinking,
             bool(item.get("vision", False)), dict(item.get("params") or {}), dict(item.get("mlx") or {}),
-            float(item["gpu_offload"]) if item.get("gpu_offload") is not None else None, endpoint)
+            float(item["gpu_offload"]) if item.get("gpu_offload") is not None else None, endpoint, engine)
     image: dict[str, ImageModel] = {}
     for item in raw.get("image") or []:
         model_id = _check_id(item.get("id"), "image")
@@ -411,6 +419,10 @@ def gguf_path(model: InferenceModel, root: Path = REPO_ROOT) -> Path | None:
             quant = (spec.get("quantized") or {}).get(spec.get("quant") or "")
             name = (quant or {}).get("file") or spec["file"]
             return root / "tools" / "models" / "llm" / name
+        if model.gguf["catalog"] == "downloads":
+            models_dir = os.environ.get("BONSAI_MODELS_DIR", "").strip()
+            base = (Path(models_dir) if models_dir else root / "tools" / "models") / "llm"
+            return base / model.gguf["file"]
         spec = json.loads((root / "config" / "search_models.json").read_text(encoding="utf-8"))
         entry = next(m for m in spec["models"] if m["id"] == model.gguf["id"])
         models_dir = os.environ.get("BONSAI_MODELS_DIR", "").strip()

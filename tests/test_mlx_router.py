@@ -87,6 +87,7 @@ def test_thinking_is_hidden_unless_asked():
 class FakeProcess:
     def __init__(self):
         self.alive = True
+        self.pid = 1234
 
     def poll(self):
         return None if self.alive else 0
@@ -144,3 +145,32 @@ def test_mlx_request_gets_thinking_off_and_the_sections_sampling(sections):
     body, _ = router.prepare(llama, {"model": "bonsai-2.5-27b-abliterated"})
     assert "chat_template_kwargs" not in body  # llama-server applies its own reasoning settings
     asyncio.run(asyncio.sleep(0))
+
+
+def test_upstream_llamacpp_engine_uses_upstream_binary(tmp_path, monkeypatch):
+    preset = tmp_path / "models.ini"
+    preset.write_text(
+        "version = 1\n\n"
+        "[qwen4-35b-a3b-abliterated]\n"
+        "engine = llamacpp-upstream\n"
+        "model = /m/qwen4.gguf\n"
+        "lazy-mode = on\n"
+        "moe-cache-fit = true\n"
+        "ctx-size = 32768\n",
+        encoding="utf-8",
+    )
+    secs = mr.read_preset(preset)
+    assert secs[0].engine == "llamacpp-upstream"
+    router = mr.Router(secs, llama_server="/prism/llama-server", llama_upstream_server="/upstream/llama-server",
+                       mlx_python="py", logs_dir=tmp_path)
+    captured = []
+
+    def fake_popen(argv, **kwargs):
+        captured.append(argv)
+        return FakeProcess()
+
+    monkeypatch.setattr(mr.subprocess, "Popen", fake_popen)
+    router._spawn(secs[0])
+    assert captured and captured[0][0] == "/upstream/llama-server"
+    assert "--lazy-mode" in captured[0] and "--moe-cache-fit" in captured[0]
+    assert "--engine" not in captured[0]
