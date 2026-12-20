@@ -185,6 +185,7 @@ class Router:
         self.lock = asyncio.Lock()
         self.load_timeout_s = load_timeout_s
         self.last_request = time.monotonic()
+        self.active_requests = 0
 
     def status(self, model_id: str) -> str:
         if self.child and self.child.section.id == model_id and self.child.process.poll() is None:
@@ -283,7 +284,7 @@ class Router:
             if not child:
                 continue
             limit = float(child.section.settings.get("sleep-idle-seconds", "0") or 0)
-            if limit > 0 and time.monotonic() - self.last_request > limit and not self.lock.locked():
+            if limit > 0 and self.active_requests == 0 and time.monotonic() - self.last_request > limit and not self.lock.locked():
                 await self.stop()
 
 
@@ -314,23 +315,35 @@ def make_app(router: Router) -> Starlette:
         body = await request.json()
         router.last_request = time.monotonic()
         model = body.get("model") or next(iter(router.sections), "")
+        router.active_requests += 1
         try:
             child = await router.ensure(model)
+            router.last_request = time.monotonic()
         except KeyError:
+            router.active_requests -= 1
             return JSONResponse({"error": {"message": f"model {model!r} is not in the preset"}}, status_code=404)
         except RuntimeError as exc:
+            router.active_requests -= 1
             return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
         body, thinking = router.prepare(child, body)
         path = request.url.path
         mlx = child.section.engine == "mlx"
         client = httpx.AsyncClient(timeout=httpx.Timeout(10, read=None), trust_env=False)
-        upstream = await client.send(client.build_request("POST", child.url + path, json=body,
-                                                          headers=router._headers(child)), stream=True)
-        if not body.get("stream"):
-            data = await upstream.aread()
-            await upstream.aclose()
+        try:
+            upstream = await client.send(client.build_request("POST", child.url + path, json=body,
+                                                              headers=router._headers(child)), stream=True)
+        except Exception:
             await client.aclose()
-            router.last_request = time.monotonic()
+            router.active_requests -= 1
+            raise
+        if not body.get("stream"):
+            try:
+                data = await upstream.aread()
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+                router.last_request = time.monotonic()
+                router.active_requests -= 1
             if mlx and upstream.status_code == 200:
                 payload = rewrite_chunk(json.loads(data), ThinkSplitter(), thinking)
                 return JSONResponse(payload)
@@ -349,6 +362,8 @@ def make_app(router: Router) -> Starlette:
             finally:
                 await upstream.aclose()
                 await client.aclose()
+                router.last_request = time.monotonic()
+                router.active_requests -= 1
 
         return StreamingResponse(relay(), status_code=upstream.status_code, media_type="text/event-stream")
 

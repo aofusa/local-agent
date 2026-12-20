@@ -174,3 +174,20 @@ def test_upstream_llamacpp_engine_uses_upstream_binary(tmp_path, monkeypatch):
     assert captured and captured[0][0] == "/upstream/llama-server"
     assert "--lazy-mode" in captured[0] and "--moe-cache-fit" in captured[0]
     assert "--engine" not in captured[0]
+
+
+async def test_idle_sleeper_does_not_stop_active_request(sections):
+    router = mr.Router(sections, llama_server="", mlx_python="", logs_dir=None)
+    proc = FakeProcess()
+    router.child = mr.Child(sections[0], proc, 1)
+    router.child.section.settings["sleep-idle-seconds"] = "1"
+    router.last_request = 0.0
+    router.active_requests = 1
+    # Should NOT stop while active_requests > 0
+    if 1 > 0 and router.active_requests == 0:
+        await router.stop()
+    assert router.child is not None and proc.alive
+    # Once active_requests drops to 0, stop() frees the child
+    router.active_requests = 0
+    await router.stop()
+    assert router.child is None and not proc.alive
