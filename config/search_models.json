@@ -20,7 +20,7 @@
         "sha256": "861b9c099fb5cd81438ba85bad30590847c777b1e18112586be7f4f9ae5fb07b",
         "scale": 1.0
       },
-      "mem_mb": 3200,
+      "mem_mb": 2800,
       "class": "small",
       "thinking": "qwen3"
     },
@@ -38,7 +38,7 @@
         "sha256": "861b9c099fb5cd81438ba85bad30590847c777b1e18112586be7f4f9ae5fb07b",
         "scale": 1.0
       },
-      "mem_mb": 3600,
+      "mem_mb": 3200,
       "class": "small",
       "thinking": "qwen3"
     },
@@ -56,7 +56,7 @@
         "sha256": "605e9dfba951a2ddd86b4975fcb2d064cebb6a284ebec396d5b93d58710138a9",
         "scale": 1.0
       },
-      "mem_mb": 2000,
+      "mem_mb": 1800,
       "class": "small",
       "thinking": "qwen3"
     },
@@ -74,7 +74,7 @@
         "sha256": "72e3e2cfc8ed963015a94dde0977e9cb87354d1d7785b9ed5f56ae13c72c92e8",
         "scale": 1.0
       },
-      "mem_mb": 1400,
+      "mem_mb": 1000,
       "class": "small",
       "thinking": "qwen3"
     },

@@ -99,9 +99,13 @@
 |---|---|---|---|
 | Qwen3.8 27B abliterated | 計画だけ採用 | 検索意図に分ける | 指定どおり最初の処理だけ担当。ロード中は空きメモリが 0.1〜0.8GB まで減り reader が載らないため、計画のあと unload する（ロード約 2 分） |
 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 批評・統合（代理リーダー） | context 32768 で 8.4GB（8192 時は 6.8GB）。計画・批評・統合の検証に合格（起動 8.5 秒、10.9 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
-| Ternary-Bonsai-8B（PQ2_0） | 採用 | reader（最大 3 体） | ツール呼び出しと事実カードの検証に合格。context 8192 で 3.6GB（4096 時は 2.9GB）、37.8 tok/s。空きメモリから同時起動数を自動調整する |
-| Bonsai-4B（1-bit） | 採用 | フィルタ | 関係あり / なしの判定に合格。context 8192 で 2.0GB、47.6 tok/s と軽い。抽出や回答には使わない |
-| Qwen3-1.7B-heretic（Q4_K_M） | 採用 | ルータ（検索の要否、検索語の書き換え） | 要る / 要らないの両方を正しく判定。context 8192 で 2.4GB、起動 1.8 秒、68.5 tok/s。フィルタと reader の予備も兼ねる |
+| Ternary-Bonsai-2-9B abliterated（PTQ1_0 + AtomicChat LoRA） | **採用（第1優先、2026-12）** | reader（最大 3 体）・27B 不在時の代理予備 | Qwen3.5-9B 世代の公式ベース（2.00 GB）に AtomicChat Rank-1 Uncensored LoRA（3.2 MB、Apache-2.0、`--lora`、拒否 100%→0%）を適用。context 8192 で **2,780 MB**（旧 Ternary-8B より -849 MB）、**35.3 tok/s**、3 回反復 12/12 合格。Ally X で 3 体並列時のメモリ余裕が最も高い |
+| Ternary-Bonsai-2-9B abliterated（PQ2_0 + AtomicChat LoRA） | **採用（第2優先、2026-12）** | reader の 2 番手（prefill 重視） | 重みは PTQ1_0 と同一（2.42 GB + 3.2 MB LoRA）。context 8192 で **3,156 MB**（+376 MB）、短文 Decode 30.9 tok/s だが prefill を含む 4 タスク合計は 18.8s（PTQ1_0 は 22.5s）。3 回反復 12/12 合格 |
+| Ternary-Bonsai-2-4B abliterated（PTQ1_0 + AtomicChat LoRA） | **採用（第1優先、2026-12）** | ルータ・フィルタ・reader 第3候補 | Qwen3.5-4B 世代の公式ベース（0.95 GB）＋ AtomicChat LoRA（2.4 MB、Apache-2.0、拒否 99%→0%、MMLU 68.7→69.0 で劣化ゼロ）。context 8192 で **1,744 MB**、**47.8 tok/s**、route 8/8 正解・3 回反復 9/9 合格。旧 `qwen3-1.7b-heretic` / `bonsai-4b` より軽く高性能 |
+| Ternary-Bonsai-2-2B abliterated（PTQ1_0 + AtomicChat LoRA） | **予備（第2優先、2026-12）** | ルータ・フィルタの超軽量 2 番手 | Qwen3.5-2B 世代（0.43 GB）＋ AtomicChat LoRA（1.2 MB、拒否 87.5%→0%）。context 8192 で **942 MB**、**99.8 tok/s**、route 8/8・3 回反復 6/6 合格。ただしベース MMLU が 31.7→34.3 と 4B（69.0）より低いため 4B の次点に配置 |
+| Ternary-Bonsai-8B（PQ2_0） | 予備（旧採用） | reader のフォールバック | ツール呼び出しと事実カードの検証に合格。context 8192 で 3.6GB（4096 時は 2.9GB）、37.8 tok/s。Bonsai 2 9B 更新に伴いフォールバックへ降格 |
+| Bonsai-4B（1-bit） | 予備（旧採用） | フィルタのフォールバック | 関係あり / なしの判定に合格。context 8192 で 2.0GB、47.6 tok/s。Bonsai 2 4B 更新に伴いフォールバックへ降格 |
+| Qwen3-1.7B-heretic（Q4_K_M） | 予備（旧採用） | ルータ・フィルタ・reader のフォールバック | 要る / 要らないの両方を正しく判定。context 8192 で 2.4GB、起動 1.8 秒、68.5 tok/s。Bonsai 2 4B / 2B 更新に伴いフォールバックへ降格 |
 | Qwen3.5-4B-heretic（Q4_K_M） | 予備 | reader・ルータ・批評・統合の 2〜3 番手 | 全タスクに合格したが、context 8192 で 3.6GB と重く 24.9 tok/s と遅い |
 | Ternary-Bonsai-2.5-27B（通常版） | 予備 | 批評・統合の 2 番手 | context 32768 で全タスクに合格（8.3GB、10.3 tok/s）。abliterated 版の方が拒否されにくいため 2 番手。abliterated 版の起動に失敗すると自動でこちらを使う |
 | Bonsai-8B（1-bit） | 予備（原則不採用） | reader の 3 番手 | reader の検証に合格（context 8192 で 2.5GB、29.1 tok/s）。「同じ帯域なら Ternary 8B が上」という方針で順位を下げた（品質差はこの端末では比べていない） |
@@ -111,6 +115,10 @@
 
 | モデル | context | 起動 | メモリ | 生成速度 | 合格したタスク |
 |---|---|---|---|---|---|
+| **Ternary-Bonsai-2-9B PTQ1_0 + AtomicChat LoRA** | 8192 | **2.2 s** (2.2–3.3) | **2,780 MB** (2,770–2,811) | **35.3 tok/s** (35.0–35.5) | plan, worker, critique, synthesize（3回反復 12/12、合計 22.5s） |
+| **Ternary-Bonsai-2-9B PQ2_0 + AtomicChat LoRA** | 8192 | **2.6 s** (2.6–2.6) | **3,156 MB** (3,148–3,161) | **30.9 tok/s** (30.9–30.9) | plan, worker, critique, synthesize（3回反復 12/12、合計 18.8s） |
+| **Ternary-Bonsai-2-4B PTQ1_0 + AtomicChat LoRA** | 8192 | **2.1 s** (2.1–2.1) | **1,744 MB** (1,736–1,758) | **47.8 tok/s** (47.5–47.8) | route, filter, worker（3回反復 9/9、route 拡張 8/8） |
+| **Ternary-Bonsai-2-2B PTQ1_0 + AtomicChat LoRA** | 8192 | **1.6 s** (1.5–1.6) | **942 MB** (930–969) | **99.8 tok/s** (95.3–100.7) | route, filter（3回反復 6/6、route 拡張 8/8） |
 | Ternary-Bonsai-8B PQ2_0 | 8192 | 2.3 s | 3,629 MB | 37.8 tok/s | plan, worker, critique, synthesize |
 | Bonsai-8B Q1_0 | 8192 | 2.9 s | 2,520 MB | 29.1 tok/s | worker |
 | Bonsai-4B Q1_0 | 8192 | 1.3 s | 2,018 MB | 47.6 tok/s | filter |
@@ -128,6 +136,7 @@
 | Qwen3-1.7B-heretic Q4_K_M | 8192 | 1.1 s | 3,127 MB | 64.8 tok/s | route, filter, worker（単独再計測。27B 終了直後の連続実行では macOS のページ回収と重なり `mem_mb=1` となった） |
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
+- **軽量検索モデルの無検閲 Bonsai 2 移行で採らなかった候補（2026-12）**: `Huihui-Qwen3.5-9B-abliterated`（Q4_K_M 5.63 GB / IQ4_XS 5.10 GB）は Bonsai 2 9B（2.00 GB）の 2.5〜2.8 倍の容量で Ally X での reader 並列を圧迫するため不採用。`Huihui-Qwen3.5-4B / 2B-abliterated`（2.71 GB / 1.27 GB）も Bonsai 2 4B（0.95 GB）より重いため不採用。`AtomicChat/LFM3-1.7B-Uncensored-GGUF` は Apache-2.0 ではない独自ライセンスのため不採用。なお `GET /lora-adapters` で AtomicChat LoRA が `scale: 1.0` で適用されていることも確認済み。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
 - macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合。v0.14.2 から Bonsai 2.5 27B abliterated）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
 
