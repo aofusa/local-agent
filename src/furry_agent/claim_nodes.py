@@ -107,7 +107,7 @@ async def _call(state: ChatState, config: RunnableConfig, search: dict, stage: s
         return None, "timeout"
     started = time.monotonic()
     try:
-        client, label = await _leader_client(config, settings, state, "critique")
+        client, label = await _leader_client(config, settings, state, "synthesize")
         claim.setdefault("model", label)
         async with _held(token):
             async with asyncio.timeout(left):

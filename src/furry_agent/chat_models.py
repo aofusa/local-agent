@@ -111,6 +111,7 @@ async def _leader(config, settings: ChatSettings, token: str, task: str) -> tupl
 
 
 async def _leader_client(config, settings: ChatSettings, state: ChatState, task: str):
-    if (state.get("search") or {}).get("mode") == "resident":
+    mode = (state.get("search") or {}).get("mode")
+    if mode == "resident" or (mode == "reload" and task != "critique"):
         return _llm(config, settings), leader_label(settings)
     return await _leader(config, settings, state["lock_token"], task)

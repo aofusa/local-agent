@@ -462,20 +462,19 @@ async def test_search_proxy_mode_unloads_27b_before_readers_and_cleans_up(models
     world = World(free_mb=14000)
     state, message = await _run("/search ROG Ally X", world, _settings(models_dir), mode="think")
     events = world.events
-    # The 27B planned first, then was unloaded before any Bonsai started (it does not fit with the readers).
+    # The router's LLM planned first, was unloaded before any search model started (does not fit with readers),
+    # critique runs on a lightweight search model and stops immediately, then final synthesis reloads the router's LLM.
     assert events[0] == "tor" and events[1] == "llm:chat"
     assert events.index("llm:unload") < events.index("start:bonsai-4b")
     assert ("web", "alpha") in world.searches and ("news", "beta") in world.searches
     assert world.started.count("ternary-8b") == 2  # two parallel readers
-    assert world.started[-1] == "bonsai-2.5-27b-abliterated"  # proxy leader for critique + synthesis
-    assert world.started.count("bonsai-2.5-27b-abliterated") == 1  # kept between critique and synthesis
-    assert world.synth == ["bonsai-2.5-27b-abliterated"] and world.critiques == 1
+    assert world.synth == ["llm"] and world.critiques == 1
     assert world.live == set() and job_lock.holder is None
     assert message.content.startswith("まとめた回答です [1]") and "**参照**" in message.content
     trace = message.additional_kwargs["search_trace"]
-    assert trace["mode"] == "proxy"
+    assert trace["mode"] == "reload"
     assert trace["roles"]["planner"].startswith("Qwen3.8 27B")
-    assert trace["roles"]["synthesizer"].startswith("Ternary-Bonsai-2.5-27B abliterated")
+    assert trace["roles"]["synthesizer"].startswith("Qwen3.8 27B")
     assert [i["tool"] for i in trace["intents"]] == ["web", "news"]
     assert all(i["opened"] for i in trace["intents"])
     assert trace["claims_confirmed"] >= 2
@@ -656,7 +655,8 @@ async def test_lm_studio_down_plans_with_local_proxy(models_dir):
 async def test_proxy_start_failure_tries_next_candidate(models_dir):
     world = World()
     world.crash = {"bonsai-2.5-27b-abliterated"}
-    state, message = await _run("/search topic", world, _settings(models_dir), mode="think")
+    lm = FakeLlamaRouter(world, up=False)
+    state, message = await _run("/search topic", world, _settings(models_dir), llm=lm, mode="think")
     assert world.synth == ["bonsai-2.5-27b"]
 
 

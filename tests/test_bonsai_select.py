@@ -19,7 +19,7 @@ def test_catalog_has_the_models_and_user_roles():
         "qwen3.5-4b-heretic", "qwen3-1.7b-heretic", "qwen3-0.6b-heretic",
     }
     assert CATALOG.tasks["synthesize"][0] == "bonsai-2.5-27b-abliterated"
-    assert CATALOG.tasks["critique"][0] == "bonsai-2.5-27b-abliterated"
+    assert CATALOG.tasks["critique"][0] == "bonsai-2-9b-abliterated"
     assert CATALOG.tasks["worker"][0] == "bonsai-2-9b-abliterated"
     assert "ternary-8b" in CATALOG.tasks["worker"]
     assert CATALOG.tasks["route"][0] == "bonsai-2-4b-abliterated"

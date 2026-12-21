@@ -50,7 +50,7 @@ from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageErro
                                      _fail, _final, _held, _history, _is_think, _last_human, _leaders, _ledgers,
                                      _llm, _lock, _progress, _prompt, _settings, _text_of, check_router_model,
                                      controlled, end_or_record, leader_label, log, model_info)
-from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_ROUTE, PROXY_LABEL,
+from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_LEADER, PORT_ROUTE, PROXY_LABEL,
                                      _catalog, _ensure_tor, _free_mb, _leader, _leader_client, _run_model, _search_client,
                                      _server)
 from furry_agent.config import ChatSettings, env_int
@@ -385,15 +385,15 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
                 if fit.width < min(len(intents), settings.fanout_width):
                     raise SelectionError("幅が足りません")
             except SelectionError as exc:
-                log.info("readers do not fit next to the router's 27B (%s): unloading it", exc)
+                log.info("readers do not fit next to the router's LLM (%s): unloading it for search rounds", exc)
                 await llm.unload_all()
-                mode = "proxy"
+                mode = "reload"
         else:
             mode = "proxy"
         search.update({"intents": intents, "pending": [i["id"] for i in intents], "mode": mode,
                        "leader_remote": bool(remote and mode == "resident"),
                        "roles": {**search["roles"], "planner": planner,
-                                 "leader": leader_label(settings) if mode == "resident" else
+                                 "leader": leader_label(settings) if mode in ("resident", "reload") else
                                  PROXY_LABEL}})
         _ledgers[token] = Ledger()
         # Query and intent texts are not logged (design doc §5.10); result URLs are, in search_client.
@@ -409,8 +409,9 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         return _fail(state, exc, getattr(exc, "stage", stage))
     lines = "\n".join(f"- {i['tool']}: `{i['q']}`（{i.get('why') or '―'}）" for i in intents)
     leader_note = (f"{leader_label(settings)} が統合します（このホストのメモリは使いません）" if remote and mode == "resident"
-                   else "27B は載せたまま統合します" if mode == "resident" else
-                   "27B は unload し、批評と統合は Ternary-Bonsai-2.5-27B abliterated が代理で行います")
+                   else f"{leader_label(settings)} は載せたまま統合します" if mode == "resident"
+                   else f"検索中は一時 unload し、検索後に {leader_label(settings)} を再ロードして統合します" if mode == "reload"
+                   else "批評と統合は Ternary-Bonsai-2.5-27B abliterated が代理で行います")
     if think:
         subs = "\n".join(f"- {s['id']}: {s['question']}" for s in search["subquestions"])
         text = (f"目的: {search['goal']}\n\n下位問い:\n{subs}\n\n第 1 ラウンドを検索しています（計画: {planner}）。\n"
@@ -668,15 +669,26 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
                    "wall_clock_s": round(time.time() - search["started"], 1)})
     reflect = None
     if search.get("round_hits", 0) > 0 and cards:
+        refs = sa.references(cards, state.get("hits") or [], limit=20)
+        critique_messages = [
+            {"role": "system", "content": await _prompt(settings, "system_search_critique.txt")},
+            {"role": "user", "content": sa.reflect_input(search, cards, refs)}]
         try:
-            client, label = await _leader_client(config, settings, state, "critique")
-            refs = sa.references(cards, state.get("hits") or [], limit=20)
-            async with _held(token):
-                reflect = await sa.ask_json(client, [
-                    {"role": "system", "content": await _prompt(settings, "system_search_critique.txt")},
-                    {"role": "user", "content": sa.reflect_input(search, cards, refs)}],
-                    sa.Reflect, max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
-            roles["critic"] = label
+            if search.get("mode") == "reload":
+                async def ask_critique(client, selection):
+                    async with _held(token):
+                        return await sa.ask_json(client, critique_messages, sa.Reflect,
+                                                 max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
+
+                reflect, selection = await _run_model(config, settings, "critique", PORT_LEADER, ask_critique,
+                                                      leader_resident=False)
+                roles["critic"] = selection.model.label
+            else:
+                client, label = await _leader_client(config, settings, state, "critique")
+                async with _held(token):
+                    reflect = await sa.ask_json(client, critique_messages, sa.Reflect,
+                                                max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
+                roles["critic"] = label
         except asyncio.CancelledError:
             await asyncio.shield(_cleanup(token, llm, unload=True))
             raise
@@ -765,8 +777,8 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
             answer, label = "出典カードで確かめられた主張がありませんでした。", roles.get("critic") or ""
         else:
             client, label = await _leader_client(config, settings, state, "synthesize")
-            # Thinking tokens only on the router's 27B (the proxy leader runs with --reasoning off, LEADER_CTX context).
-            resident = search.get("mode") == "resident"
+            # Thinking tokens and full context on the router's inference model (resident or reload); proxy stays --reasoning off.
+            use_router = search.get("mode") in ("resident", "reload")
             user = sa.leader_input(search["question"], cards, refs, search if think else None)
             if block:
                 user += f"\n\n検証済みの主張（これ以外の事実は書かない。[n] はそのまま使う）:\n{block}"
@@ -775,8 +787,8 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
                     state, settings, client,
                     [{"role": "system", "content": await _prompt(settings, "system_search.txt")},
                      {"role": "user", "content": user}],
-                    base=SYNTH_TOKENS_THINK if think else SYNTH_TOKENS, answer_min=SYNTH_ANSWER_MIN, temperature=0.4, stage="統合", thinking=resident,
-                    context=None if resident else LEADER_CTX)
+                    base=SYNTH_TOKENS_THINK if think else SYNTH_TOKENS, answer_min=SYNTH_ANSWER_MIN, temperature=0.4, stage="統合", thinking=use_router,
+                    context=None if use_router else LEADER_CTX)
             answer = reply.content or "（統合モデルの応答が空でした）"
             roles["synthesizer"] = label
             if state.get("verify_error"):  # CLAIM_VERIFY_FAIL_OPEN=1: the unaudited synthesis, marked (§5.3)
