@@ -41,6 +41,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from furry_agent.model_harness import apply_harness
+
 log = logging.getLogger("furry_agent.mlx_router")
 HOST = "127.0.0.1"
 CHILD_BASE_PORT = 18300
@@ -77,7 +79,7 @@ def read_preset(path: Path) -> list[Section]:
 def llama_args(section: Section, exe: str, port: int, api_key: str) -> list[str]:
     args = [exe, "--host", HOST, "--port", str(port), "--api-key", api_key, "--alias", section.id]
     for key, value in section.settings.items():
-        if key in ROUTER_KEYS:
+        if key in ROUTER_KEYS or key.startswith("harness-"):
             continue
         if key == "model":
             args += ["-m", value]
@@ -277,10 +279,13 @@ class Router:
         elif kwargs.get("enable_thinking") is False and "reasoning_effort" not in kwargs:
             # Models whose chat_template uses reasoning_effort (e.g. Muse Glimmer) ignore enable_thinking=false
             # and fall back to medium/high reasoning, truncating short-budget ComfyUI tag/vision calls.
-            if "reasoning_effort" in child.section.settings.get("chat-template-kwargs", ""):
+            if (not child.section.settings.get("harness-effort-replaces-enable-thinking")
+                    and "reasoning_effort" in child.section.settings.get("chat-template-kwargs", "")):
                 kwargs.pop("enable_thinking", None)
                 kwargs["reasoning_effort"] = "low"
                 body["chat_template_kwargs"] = kwargs
+        if child.section.engine != "mlx":
+            body = apply_harness(child.section.settings, body, thinking=thinking)
         return body, thinking
 
     async def idle_sleeper(self) -> None:

@@ -130,6 +130,8 @@ def preset(args) -> list[dict]:
         if args.engine == "mlx" and mlx_dir is not None and (mlx_dir / "config.json").exists():
             settings = {"engine": "mlx", "model": mlx_dir.as_posix(), "ctx-size": model.context}
             settings.update({k: v for k, v in model.params.items()})
+            for hk, hv in model.harness.items():
+                settings[f"harness-{hk.replace('_', '-')}"] = hv
             sections.append({"id": model.id, "settings": settings})
             continue
         if model.gguf["catalog"] == "llm_model" and args.qwen_model:
@@ -166,6 +168,8 @@ def preset(args) -> list[dict]:
             settings["n-gpu-layers"] = _gpu_layers(path, offload)
         settings.update(COMMON)
         settings.update(model.params)
+        for hk, hv in model.harness.items():
+            settings[f"harness-{hk.replace('_', '-')}"] = hv
         settings["sleep-idle-seconds"] = args.sleep_idle if args.sleep_idle is not None else spec.get("sleep_idle_s", 300)
         sections.append({"id": model.id, "settings": settings})
     lines = ["version = 1"]

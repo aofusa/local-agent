@@ -96,6 +96,8 @@ class InferenceModel:
     endpoint: Endpoint | None = None
     # Optional runtime engine selector ("llamacpp-upstream" for upstream llama.cpp alongside PrismML fork).
     engine: str = ""
+    # Optional per-model harness settings applied by furry_agent.mlx_router (charset guard, sampling/effort policy).
+    harness: dict = field(default_factory=dict)
 
     @property
     def thinks(self) -> bool:
@@ -296,7 +298,8 @@ def parse_catalog(raw: dict) -> HostCatalog:
         inference[model_id] = InferenceModel(
             model_id, str(item.get("label") or model_id), dict(gguf), int(item.get("context") or 4096), thinking,
             bool(item.get("vision", False)), dict(item.get("params") or {}), dict(item.get("mlx") or {}),
-            float(item["gpu_offload"]) if item.get("gpu_offload") is not None else None, endpoint, engine)
+            float(item["gpu_offload"]) if item.get("gpu_offload") is not None else None, endpoint, engine,
+            dict(item.get("harness") or {}))
     image: dict[str, ImageModel] = {}
     for item in raw.get("image") or []:
         model_id = _check_id(item.get("id"), "image")
