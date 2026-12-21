@@ -48,8 +48,6 @@
       "params": {
         "lazy-mode": "on",
         "moe-cache-fit": true,
-        "cache-type-k": "q8_0",
-        "cache-type-v": "q8_0",
         "no-mmproj-offload": true,
         "temp": 0.7,
         "top-p": 0.85,

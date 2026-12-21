@@ -144,7 +144,7 @@ def preset(args) -> list[dict]:
         offload = model.gpu_offload if model.gpu_offload is not None else args.offload
         if model.engine:
             settings["engine"] = model.engine
-        settings["model"] = path.resolve().as_posix()
+        settings["model"] = Path(os.path.abspath(path)).as_posix()
         if model.gguf["catalog"] == "llm_model":
             mmproj = Path(args.qwen_mmproj) if args.qwen_mmproj else path.parent / spec["mmproj"]["file"]
             if model.vision and mmproj.exists():
