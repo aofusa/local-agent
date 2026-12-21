@@ -3,7 +3,7 @@
     "class_type": "LMConnectLMStudioBackend",
     "inputs": {
       "base_url": "http://127.0.0.1:8080/v1",
-      "model": "qwen4-35b-a3b-abliterated",
+      "model": "muse-glimmer-1.5-30b-uncensored",
       "connect_timeout_seconds": 10,
       "read_timeout_seconds": 600,
       "stream": true,
@@ -41,7 +41,7 @@
       "base_url": "http://127.0.0.1:8080/v1",
       "model": "",
       "temperature": 0.4,
-      "max_tokens": 320
+      "max_tokens": 640
     },
     "_meta": {
       "title": "prompt_node"

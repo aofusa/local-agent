@@ -274,6 +274,13 @@ class Router:
             for name, value in sampling(child.section).items():
                 body.setdefault(name, value)
             body["model"] = child.section.settings["model"]
+        elif kwargs.get("enable_thinking") is False and "reasoning_effort" not in kwargs:
+            # Models whose chat_template uses reasoning_effort (e.g. Muse Glimmer) ignore enable_thinking=false
+            # and fall back to medium/high reasoning, truncating short-budget ComfyUI tag/vision calls.
+            if "reasoning_effort" in child.section.settings.get("chat-template-kwargs", ""):
+                kwargs.pop("enable_thinking", None)
+                kwargs["reasoning_effort"] = "low"
+                body["chat_template_kwargs"] = kwargs
         return body, thinking
 
     async def idle_sleeper(self) -> None:

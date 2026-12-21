@@ -73,9 +73,10 @@
 - **Muse-Glimmer-1.5-30B の精度優先最適化（2026-12-21）:**
   - `aimlapi/Muse-Glimmer-1.5-30B-Uncensored-GGUF` は `AtomicChat` と同系譜の旧ビルド（First experimental build、`xhigh` 時に拒否残存、全量子化で Top-1 一致率が低い）のため不採用。
   - BF16 再量子化の `IQ3_S`（Top-1 一致率 92.06%）から、Meta QAT 4-bit グリッドを保持する `unsloth/Muse-Glimmer-1.5-30B-GGUF`（`UD-Q4_K_XL`, 14.61 GiB, 一致率 99.90%）＋ `AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-LoRA.gguf`（8.62 MB, `--lora`）へ移行した（いずれも Gate 2/3 `trailing=0`・公式 `chat_template` バイト一致・SHA-256 照合済み）。
-  - 公式サンプリング（`temp=1.0`, `top-p=0.95`, `top-k=64`）・`reasoning_effort=medium`・`--cache-type-k q8_0 --cache-type-v q8_0` で **65,536 文脈**を両端末で検証:
-    - **Ally X（23.1GB, Vulkan）**: ロード `81.6 s`、Decode 中央値 **`5.27 tok/s`**（ウォーム `5.27–6.27 tok/s`、DFlash-2 採択率 `41.4%` / 平均 `6.58` トークン、`IQ3_S` 比 **2.2 倍高速化**）、Peak RSS `16.20 GB`、全 5 タスク + Gate 4 PASS。
-    - **Mac M4（24GB, Metal）**: 64k `q8_0` KV でロード `16.4 s`、Decode 中央値 **`4.03 tok/s`**（Tool Calling 時 **`6.19 tok/s`**・DFlash-2 採択率 `46.7%`）。128k `q4_0` KV もロード `6.9 s`・Decode `2.66 tok/s`（Tool Calling `8.58 tok/s`）で動作を確認したが、KV 精度と速度の両立から **65,536 + `q8_0` KV** を採用した。
+  - 公式サンプリング（`temp=1.0`, `top-p=0.95`, `top-k=64`）・`reasoning_effort=medium`・**65,536 文脈**を両端末で検証し、実運用フルスタック（ComfyUI SDXL 実行後・空き RAM 15.09 GB を含む）での全 8 項目 E2E 検証を踏まえて **`--fit-target 5120` + `--cache-type-k q8_0 --cache-type-v q4_0` + DFlash-2 なし** を最終採用・**既定推論モデル**へ昇格した:
+    - **単独ベンチマーク（DFlash-2 併用時）**: Ally X で Decode 中央値 `5.27 tok/s`（Peak RSS `16.20 GB`）、Mac M4 で `4.03 tok/s`（Tool Calling `6.19 tok/s`）。
+    - **フルスタック E2E で判明した制約と対策**: `DFlash-2`（1.57 GiB）は `--fit` のメモリ計測対象外のため、ComfyUI で SDXL 実行後（ComfyUI が約 2 GB 保持・空き RAM 15.09 GB）や `cirka` の 2,500 トークン超プロンプト時に Vulkan OOM クラッシュ／ページング失速を引き起こした。`DFlash-2` を外し `--fit-target 5120` + `--cache-type-k q8_0 --cache-type-v q4_0` とすることで約 2.1 GiB の余裕を確保でき、同一状態でロード `74.1 s`・テキスト `29.2 s`・Vision `143.6 s`（クラッシュゼロ・精度劣化ゼロ）を達成した。また `mlx_router` で ComfyUI (`LMConnect`) が送る `enable_thinking=False` を `reasoning_effort="low"` へ変換（`chat-template-kwargs` に `reasoning_effort` を持つモデルのみ。Qwen4/Qwen3.8/Bonsai は無変換）し、ワークフローの `max_tokens` を引き上げた。
+    - **全 8 項目ライブ E2E（Ally X, 2026-12-21）**: 無検閲拒否応答チェック（PASS）、タグ生成（PASS）、チャット（PASS, 106s）、Tor 検索（PASS, 457s, 出典付き）、画像生成 t2i（PASS, 862s, SDXL 1.4 MB PNG）、img2img（PASS, 509s, 1.4 MB PNG）、Wan 2.2 動画生成 I2V（PASS, 1138s, 620 KB MP4）、`cirka.exe` 実コーディングタスク（PASS, 692s, バグ修正＋テスト検証完了）。
 
 ### macOS と MLX（v0.12.0）
 

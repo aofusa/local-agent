@@ -34,7 +34,7 @@
       },
       "widgets_values": [
         "http://127.0.0.1:8080/v1",
-        "qwen4-35b-a3b-abliterated",
+        "muse-glimmer-1.5-30b-uncensored",
         10,
         600,
         true,
@@ -77,7 +77,7 @@
       },
       "widgets_values": [
         "http://127.0.0.1:8080/v1",
-        "qwen4-35b-a3b-abliterated",
+        "muse-glimmer-1.5-30b-uncensored",
         10,
         600,
         true,
@@ -264,7 +264,7 @@
         "http://127.0.0.1:8080/v1",
         "",
         0.2,
-        200
+        512
       ]
     },
     {
@@ -368,7 +368,7 @@
         "http://127.0.0.1:8080/v1",
         "",
         0.4,
-        320
+        640
       ]
     },
     {

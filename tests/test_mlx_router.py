@@ -196,6 +196,43 @@ def test_lora_and_kv_quant_args_passed_to_llama_server(tmp_path):
     assert ["--cache-type-v", "q8_0"] == argv[argv.index("--cache-type-v"):argv.index("--cache-type-v") + 2]
 
 
+def test_prepare_translates_disable_thinking_only_for_reasoning_effort_models(tmp_path):
+    preset = tmp_path / "models.ini"
+    preset.write_text(
+        "version = 1\n\n"
+        "[muse-glimmer-1.5-30b-uncensored]\n"
+        "engine = llamacpp-upstream\n"
+        "model = /m/muse.gguf\n"
+        "chat-template-kwargs = {\"reasoning_effort\":\"medium\"}\n\n"
+        "[qwen4-35b-a3b-abliterated]\n"
+        "engine = llamacpp-upstream\n"
+        "model = /m/qwen4.gguf\n\n"
+        "[qwen3.8-27b-abliterated]\n"
+        "model = /m/qwen38.gguf\n\n"
+        "[bonsai-2.5-27b-abliterated]\n"
+        "model = /m/bonsai.gguf\n",
+        encoding="utf-8",
+    )
+    secs = mr.read_preset(preset)
+    router = mr.Router(secs, llama_server="", mlx_python="", logs_dir=None)
+
+    # Muse Glimmer: enable_thinking=False -> reasoning_effort="low"
+    muse_child = mr.Child(secs[0], FakeProcess(), 1)
+    body, _ = router.prepare(muse_child, {"model": "muse-glimmer-1.5-30b-uncensored",
+                                          "chat_template_kwargs": {"enable_thinking": False}})
+    assert body["chat_template_kwargs"] == {"reasoning_effort": "low"}
+    # Explicit reasoning_effort is preserved as-is
+    body2, _ = router.prepare(muse_child, {"model": "muse-glimmer-1.5-30b-uncensored",
+                                           "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "high"}})
+    assert body2["chat_template_kwargs"]["reasoning_effort"] == "high"
+
+    # Qwen4 / Qwen3.8 / Bonsai: enable_thinking=False is untouched
+    for sec in secs[1:]:
+        child = mr.Child(sec, FakeProcess(), 1)
+        out, _ = router.prepare(child, {"model": sec.id, "chat_template_kwargs": {"enable_thinking": False}})
+        assert out["chat_template_kwargs"] == {"enable_thinking": False}
+
+
 async def test_idle_sleeper_does_not_stop_active_request(sections):
     router = mr.Router(sections, llama_server="", mlx_python="", logs_dir=None)
     proc = FakeProcess()

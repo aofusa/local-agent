@@ -29,13 +29,13 @@ def _raw(**changes):
 def test_shipped_catalog_lists_the_requested_models():
     catalog = mc.load_catalog()
     assert list(catalog.inference) == [
-        "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated", "muse-glimmer-1.5-30b-uncensored",
+        "muse-glimmer-1.5-30b-uncensored", "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated",
         "bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
     assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:4]
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
     assert catalog.inference["qwen4-35b-a3b-abliterated"].params.get("lazy-mode") == "on"
-    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("spec-type") == "draft-dflash2"
+    assert "spec-type" not in catalog.inference["muse-glimmer-1.5-30b-uncensored"].params
     files = {m.ckpt for m in catalog.image.values()}
     assert files == {
         "yiffInHell_yihVANTABLACK.safetensors", "yiffInHell_yihMETLLICTETR.safetensors",
@@ -51,13 +51,15 @@ def test_shipped_catalog_lists_the_requested_models():
     assert catalog.inference["bonsai-2.5-27b-abliterated"].thinking == "off"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].context == 65536
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("cache-type-k") == "q8_0"
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("cache-type-v") == "q4_0"
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("fit-target") == 5120
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].gguf.get("lora") == "Muse-Glimmer-1.5-30B-Uncensored-LoRA.gguf"
     assert all(m.context >= 32768 for m in catalog.inference.values())
 
 
 def test_defaults_are_the_first_entries_or_the_env(monkeypatch):
     catalog = mc.load_catalog()
-    assert mc.default_ids(catalog) == {"inference": "qwen4-35b-a3b-abliterated", "image": "yiffinhell-vantablack",
+    assert mc.default_ids(catalog) == {"inference": "muse-glimmer-1.5-30b-uncensored", "image": "yiffinhell-vantablack",
                                        "video": "wan22-i2v-a14b-q3"}
     monkeypatch.setenv("DEFAULT_IMAGE_MODEL", "wulver")
     assert mc.resolve_image(None, catalog).id == "wulver"

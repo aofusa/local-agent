@@ -37,7 +37,7 @@ WORKFLOWS = ROOT / "workflows"
 # The llama.cpp router (scripts/start-llm.ps1) and the model name of its preset (scripts/setup-llm.ps1 writes both
 # to .env and regenerates the workflows when they differ).
 LLM_URL = os.environ.get("LLM_URL") or "http://127.0.0.1:8080/v1"
-LLM_MODEL = os.environ.get("LLM_MODEL") or "qwen4-35b-a3b-abliterated"
+LLM_MODEL = os.environ.get("LLM_MODEL") or "muse-glimmer-1.5-30b-uncensored"
 CKPT_NAME = "yiffInHell_yihVANTABLACK.safetensors"
 REF_PLACEHOLDER = "furry_ja_ref.png"
 REF_JOIN_DELIMITER = "\n\n[Reference image tags]\n"
@@ -89,7 +89,7 @@ def api_workflow() -> dict:
             "base_url": LLM_URL,
             "model": "",
             "temperature": 0.2,
-            "max_tokens": 200,
+            "max_tokens": 512,
         }),
         "prompt_join": ("StringConcatenate", "prompt_join (指示 + 参照タグ)", {
             "string_a": ["user_prompt", 0],
@@ -103,7 +103,7 @@ def api_workflow() -> dict:
             "base_url": LLM_URL,
             "model": "",
             "temperature": 0.4,
-            "max_tokens": 320,
+            "max_tokens": 640,
         }),
         "eject": ("FurryJaEjectLLM", "eject", {
             "passthrough": ["prompt_node", 0],
@@ -500,7 +500,7 @@ DIT_FAMILIES = {
     CHROMA_FAMILY: {
         "label": "Chroma1-HD",
         "system": "system_chroma_prose.txt", "prompt_style": "prose", "split_style": "prose",
-        "quality_prefix": "", "negative": CHROMA_NEGATIVE, "temperature": 0.3, "max_tokens": 400,
+        "quality_prefix": "", "negative": CHROMA_NEGATIVE, "temperature": 0.3, "max_tokens": 768,
         "models": CHROMA_MODELS, "defaults": CHROMA_DEFAULTS, "presets": CHROMA_PRESETS,
         "t5": True, "sampling": ("ModelSamplingAuraFlow", "model_sampling (shift 1.0)", {"shift": 1.0}),
         "latent": "EmptySD3LatentImage", "save_prefix": "furry_ja/chroma",
@@ -511,7 +511,7 @@ DIT_FAMILIES = {
     "krea2": {
         "label": "Krea 2",
         "system": "system_krea2_prose.txt", "prompt_style": "prose", "split_style": "prose",
-        "quality_prefix": "", "negative": "low quality, blurry, deformed", "temperature": 0.3, "max_tokens": 480,
+        "quality_prefix": "", "negative": "low quality, blurry, deformed", "temperature": 0.3, "max_tokens": 768,
         "models": {"unet_name": "wulverKrea2_v05_fp8.safetensors", "weight_dtype": "default",
                    "clip_name": "qwen3vl_4b_fp8_scaled.safetensors", "clip_type": "krea2",
                    "vae_name": "qwen_image_vae.safetensors"},
@@ -525,7 +525,7 @@ DIT_FAMILIES = {
     "anima": {
         "label": "Anima",
         "system": "system_furry_tags.txt", "prompt_style": "danbooru", "split_style": "tags",
-        "quality_prefix": ANIMA_QUALITY, "negative": ANIMA_NEGATIVE, "temperature": 0.4, "max_tokens": 320,
+        "quality_prefix": ANIMA_QUALITY, "negative": ANIMA_NEGATIVE, "temperature": 0.4, "max_tokens": 640,
         "models": {"unet_name": "indigoFurryMixAnima_v10.safetensors", "weight_dtype": "default",
                    "clip_name": "qwen_3_06b_base.safetensors", "clip_type": "stable_diffusion",
                    "vae_name": "qwen_image_vae.safetensors"},
@@ -606,7 +606,7 @@ def dit_template(family: str, template_id: str) -> tuple[dict, dict]:
         "vision": _node("LMConnectVision", "vision", {
             "system_prompt": system_vision, "prompt": VISION_USER_PROMPT, "image_1": ["ref_image", 0],
             "max_image_dimension": 768, "backend": ["llm_backend_vision", 0], "base_url": LLM_URL,
-            "model": "", "temperature": 0.2, "max_tokens": 200,
+            "model": "", "temperature": 0.2, "max_tokens": 512,
         }),
         "prompt_join": _node("StringConcatenate", "prompt_join (指示 + 参照タグ)", {
             "string_a": ["user_prompt", 0], "string_b": ["vision", 0], "delimiter": REF_JOIN_DELIMITER,
@@ -679,7 +679,7 @@ VIDEO_FAMILIES = {
     "wan22": {
         "label": "Wan 2.2 I2V",
         "system": "system_video_i2v.txt", "system_vision": "system_vision_video.txt",
-        "temperature": 0.4, "max_tokens": 320,
+        "temperature": 0.4, "max_tokens": 640,
         "models": {"high_name": "Wan2.2-I2V-A14B-HighNoise-Q3_K_M.gguf",
                    "low_name": "Wan2.2-I2V-A14B-LowNoise-Q3_K_M.gguf", "weight_dtype": "default",
                    "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "clip_type": "wan",
@@ -714,7 +714,7 @@ def video_template(family: str, template_id: str) -> tuple[dict, dict]:
         "vision": ("LMConnectVision", "vision", {
             "system_prompt": system_vision, "prompt": VIDEO_VISION_USER_PROMPT, "image_1": ["ref_image", 0],
             "max_image_dimension": 768, "backend": ["llm_backend_vision", 0], "base_url": LLM_URL,
-            "model": "", "temperature": 0.2, "max_tokens": 200,
+            "model": "", "temperature": 0.2, "max_tokens": 512,
         }),
         "prompt_join": ("StringConcatenate", "prompt_join (指示 + 開始画像)", {
             "string_a": ["user_prompt", 0], "string_b": ["vision", 0], "delimiter": START_JOIN_DELIMITER,
