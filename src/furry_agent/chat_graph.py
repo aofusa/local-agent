@@ -519,7 +519,9 @@ async def filter_hits(state: ChatState, config: RunnableConfig) -> dict:
             # grows with the rounds (§3.4: more rounds, not more parallel readers).
             slots = [jobs[n::selection.width] for n in range(selection.width)]
             search.update({"reader_id": selection.model.id, "reader_path": str(selection.path),
-                           "reader_ngl": selection.ngl, "reader_mem": selection.mem_mb, "width": selection.width})
+                           "reader_ngl": selection.ngl, "reader_mem": selection.mem_mb, "width": selection.width,
+                           "reader_lora_path": str(selection.lora_path) if selection.lora_path else "",
+                           "reader_lora_scale": selection.lora_scale})
             label = f"{selection.model.label} × {selection.width}"
             # The first round's readers name the role; an extra round is appended.
             roles["reader"] = label if search["round"] == 0 else f"{roles.get('reader') or ''}、追加 × {selection.width}"
@@ -579,8 +581,11 @@ async def read(payload: dict, config: RunnableConfig) -> dict:
     search, token = payload["search"], payload.get("lock_token")
     job_lock.renew(token)
     catalog = await asyncio.to_thread(Catalog.load, settings.catalog_path)
+    lora_path = Path(search["reader_lora_path"]) if search.get("reader_lora_path") else None
+    lora_scale = float(search.get("reader_lora_scale", 1.0))
     selection = Selection("worker", catalog.models[search["reader_id"]], 1, search["reader_mem"],
-                          Path(search["reader_path"]), search["reader_ngl"])
+                          Path(search["reader_path"]), search["reader_ngl"],
+                          lora_path=lora_path, lora_scale=lora_scale)
     server = _server(config, settings, selection, settings.base_port + payload["slot"])
     ledger = _ledgers.setdefault(token or "", Ledger())
     client = _search_client(config, settings, f"{(token or '')[:8]}-r{payload['slot']}")

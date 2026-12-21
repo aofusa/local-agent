@@ -60,6 +60,47 @@ def test_chat_models_server_uses_8k_for_reader_and_32k_for_large_leader():
     assert _server(None, settings, large, 18190).ctx == 32768
 
 
+async def test_read_propagates_reader_lora_to_server_factory(tmp_path):
+    from furry_agent import chat_graph
+    from furry_agent.config import ChatSettings
+
+    seen = []
+
+    class StubServer:
+        async def start(self, timeout_s):
+            return 0.1
+
+        def client(self, timeout_s):
+            return ToolLoopLLM([])
+
+        async def stop(self):
+            return None
+
+    def factory(selection, port):
+        seen.append(selection)
+        return StubServer()
+
+    payload = {
+        "slot": 0,
+        "jobs": [],
+        "lock_token": None,
+        "search": {
+            "question": "q",
+            "reader_id": "bonsai-2-9b-abliterated",
+            "reader_path": str(tmp_path / "Ternary-Bonsai-2-9B-PTQ1_0.gguf"),
+            "reader_ngl": 99,
+            "reader_mem": 2800,
+            "reader_lora_path": str(tmp_path / "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf"),
+            "reader_lora_scale": 1.0,
+        },
+    }
+    config = {"configurable": {"settings": ChatSettings(), "server_factory": factory, "search_factory": lambda tag: FakeSearch()}}
+    await chat_graph.read(payload, config)
+    assert len(seen) == 1
+    assert seen[0].lora_path == tmp_path / "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf"
+    assert seen[0].lora_scale == 1.0
+
+
 async def test_start_and_stop_leave_no_pid_and_free_port():
     server = _server()
     await server.start(20)
