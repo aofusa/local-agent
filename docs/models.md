@@ -137,6 +137,7 @@
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - **軽量検索モデルの無検閲 Bonsai 2 移行で採らなかった候補（2026-12）**: `Huihui-Qwen3.5-9B-abliterated`（Q4_K_M 5.63 GB / IQ4_XS 5.10 GB）は Bonsai 2 9B（2.00 GB）の 2.5〜2.8 倍の容量で Ally X での reader 並列を圧迫するため不採用。`Huihui-Qwen3.5-4B / 2B-abliterated`（2.71 GB / 1.27 GB）も Bonsai 2 4B（0.95 GB）より重いため不採用。`AtomicChat/LFM3-1.7B-Uncensored-GGUF` は Apache-2.0 ではない独自ライセンスのため不採用。なお `GET /lora-adapters` で AtomicChat LoRA が `scale: 1.0` で適用されていることも確認済み。
+- **軽量モデル更新後の全 5 系統ライブ E2E（Ally X、`muse-glimmer-1.5-30b-uncensored` 既定構成、2026-12-22）**: チャット（PASS, 104.4s）、Tor 検索（PASS, 288.9s — `bonsai-2-4b-abliterated` filter 3.1s 起動・`bonsai-2-9b-abliterated` worker cards=3・`bonsai-2.5-27b-abliterated` 代理リーダー、`verified=True`・出典付き回答）、`cirka` コーディング（PASS, 259.3s, バグ修正＋`unittest` 2/2 OK）、画像生成 SDXL（PASS, 223.0s, 1.26 MB PNG）、動画生成 Wan 2.2 I2V（PASS, 1,678.7s, `/media/video/` HTTP 200・656 KB MP4）。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
 - macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合。v0.14.2 から Bonsai 2.5 27B abliterated）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
 
