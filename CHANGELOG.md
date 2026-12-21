@@ -2,6 +2,10 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- モデル別推論ハーネス（`src/furry_agent/model_harness.py`）と `qwen4-35b-a3b-abliterated` / `muse-glimmer-1.5-30b-uncensored` 最適化（2026-12-21）:
+  - `config/host_models.json` の `harness` 設定と `furry_agent.mlx_router` 連携を追加し、既存モデル（Qwen3.8 / Bonsai 2.5）へ影響せずモデルごとの文字種制御・サンプリング・思考強度を分離適用できるようにした。
+  - `qwen4-35b-a3b-abliterated`: GGUF 語彙ベース動的 CP932 `logit_bias=-20.0`（明示的多言語指示・非 CP932 入力時は自動解除）、サンプリング最適化（`temp=0.7 / top-p=0.85 / top-k=20 / min-p=0.05 / presence-penalty=0.5 / repeat-penalty=1.0`、`structured_temp=0.3`、`think_effort=low`）、ComfyUI 共存向け `--fit on --fit-target 4096` を導入。Ally X で 7/7 スコアカード合格（非 CP932=0、9.28 tok/s）および全 7 系統ライブ E2E（無検閲・チャット・Tor 検索・cirka 119.2s・SDXL t2i 133.1s・img2img 220.9s・Wan 2.2 I2V 970.6s）合格、Mac M4 でも 7/7 合格（非 CP932=0、23.22 tok/s）を確認。
+  - `muse-glimmer-1.5-30b-uncensored`: 公式 `temp=1.0` 尊重（`prefer_preset_temp=true`, `structured_temp=0.4`）と `fast=low` / `think=medium` 切替を導入し、既定メインモデルを維持しつつ応答速度を改善。`scripts/host_models.py` の split GGUF symlink 保持も修正。
 - コンテキストサイズの拡大:
   - 推論モデル（`config/host_models.json` の `qwen3.8-27b-abliterated`、`bonsai-2.5-27b-abliterated`、`mac-bonsai-2.5-27b-abliterated`、`mac-bonsai-2.5-27b-openai`、`config/llm_model.json`、`LLM_CONTEXT`、`BONSAI_LEADER_CTX`）の既定コンテキストを `32768` に引き上げた（旧 Qwen `4096` / Bonsai `8192`）。
   - 検索用の小型モデル（reader・フィルタ・ルータの `BONSAI_CTX`、`LlamaServer.ctx`）の既定コンテキストを `8192` に引き上げた（旧 `4096`）。

@@ -8,6 +8,7 @@
 
 ## 実装時に決めたもの
 
+- モデル別推論ハーネス（`src/furry_agent/model_harness.py`）と Qwen4 / Muse Glimmer 最適化（`feat/qwen4-optimize`）: 既存ハーネスの Qwen3.8 前提（低温度上書き・`enable_thinking` 2 値固定・文字種無制御）が Qwen4 や Muse Glimmer の精度を損ねていたため、`config/host_models.json` のオプショナルな `harness` ブロックを `scripts/host_models.py` が `harness-*` として `models.ini` へ書き出し、`furry_agent.mlx_router` が `llama-server` 引数から除外したうえでリクエスト変換する完全分離設計とした（未指定モデルは 100% 従来挙動）。`qwen4-35b-a3b-abliterated` には GGUF 語彙ベース CP932 `logit_bias=-20.0`（多言語/絵文字明示時自動解除、不完全 UTF-8 断片保護）、最適サンプリング（`temp=0.7/top-p=0.85/top-k=20/min-p=0.05/presence-penalty=0.5/repeat-penalty=1.0`）、`think_effort=low`、ComfyUI 共存向け `--fit on --fit-target 4096` を適用し、`muse-glimmer-1.5-30b-uncensored` には公式 `temp=1.0` 尊重と `fast=low`/`think=medium` 切替を適用した。既定メインモデルは引き続き `muse-glimmer-1.5-30b-uncensored` とし、`qwen4-35b-a3b-abliterated` を `bonsai-2.5` / `qwen3.8` より上位のバランス推奨とする。
 - `cirka` の自律完遂信頼性と `/coder/turn` のプリセット尊重・ループ回復（`feat/cirka-agent-reliability`）:
   - 多タスク横断ベンチマーク（`feat/cirka-cross-task-bench`、8 タスク横断＋3 回反復＋クロスモデル検証）で判明した 5 件の不具合を追加修正した:
     1. `/coder/turn` の `llm_thinking` 強制（`src/furry_agent/coder_gate.py`）: `chat_common.py` に揃え、`settings.llm_thinking == False`（`config/host_models.json` の `"thinking": "off"`、Bonsai 2.5 等）のモデルには `auto` / `think` 指定でも `enable_thinking: False`（`effective_mode = fast`）を適用する（旧実装は 200 字以上・思考語を含む依頼で Bonsai 2.5 へ `enable_thinking: True` を送り、1 ターン 4,096 トークン / 608 秒の隠し思考で空応答失敗・5〜8 倍の遅延を起こしていた）。
