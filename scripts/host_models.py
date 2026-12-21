@@ -156,6 +156,10 @@ def preset(args) -> list[dict]:
                 draft = path.parent / model.gguf["draft"]
                 if draft.exists():
                     settings["model-draft"] = draft.resolve().as_posix()
+            if model.gguf.get("lora"):
+                lora = path.parent / model.gguf["lora"]
+                if lora.exists():
+                    settings["lora"] = lora.resolve().as_posix()
         settings["ctx-size"] = model.context
         auto_fit = model.params.get("fit") == "on" or bool(model.params.get("moe-cache-fit"))
         if model.gpu_offload is not None or not auto_fit:

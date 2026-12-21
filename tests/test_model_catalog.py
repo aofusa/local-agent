@@ -49,7 +49,10 @@ def test_shipped_catalog_lists_the_requested_models():
         else:
             assert model.loras == ()
     assert catalog.inference["bonsai-2.5-27b-abliterated"].thinking == "off"
-    assert all(m.context == 32768 for m in catalog.inference.values())
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].context == 65536
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].params.get("cache-type-k") == "q8_0"
+    assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].gguf.get("lora") == "Muse-Glimmer-1.5-30B-Uncensored-LoRA.gguf"
+    assert all(m.context >= 32768 for m in catalog.inference.values())
 
 
 def test_defaults_are_the_first_entries_or_the_env(monkeypatch):
@@ -155,7 +158,7 @@ def test_inference_availability_falls_back_to_files(tmp_path, monkeypatch):
     (tmp_path / "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf").write_bytes(b"x")
     (tmp_path / "llm").mkdir()
     (tmp_path / "llm" / "Qwen4-35B-A3B-Uncensored-GSQ-RCO-Q3_K_XXS-00001-of-00002.gguf").write_bytes(b"x")
-    (tmp_path / "llm" / "Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf").write_bytes(b"x")
+    (tmp_path / "llm" / "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf").write_bytes(b"x")
     avail = mc.inference_unavailable(catalog, None)
     assert "bonsai-2.5-27b-abliterated" not in avail
     assert "qwen4-35b-a3b-abliterated" not in avail

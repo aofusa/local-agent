@@ -176,6 +176,26 @@ def test_upstream_llamacpp_engine_uses_upstream_binary(tmp_path, monkeypatch):
     assert "--engine" not in captured[0]
 
 
+def test_lora_and_kv_quant_args_passed_to_llama_server(tmp_path):
+    preset = tmp_path / "models.ini"
+    preset.write_text(
+        "version = 1\n\n"
+        "[muse-glimmer-1.5-30b-uncensored]\n"
+        "engine = llamacpp-upstream\n"
+        "model = /m/muse-ud-q4_k_xl.gguf\n"
+        "lora = /m/muse-uncensored-lora.gguf\n"
+        "cache-type-k = q8_0\n"
+        "cache-type-v = q8_0\n"
+        "ctx-size = 65536\n",
+        encoding="utf-8",
+    )
+    secs = mr.read_preset(preset)
+    argv = mr.llama_args(secs[0], "/upstream/llama-server", 18302, "k")
+    assert ["--lora", "/m/muse-uncensored-lora.gguf"] == argv[argv.index("--lora"):argv.index("--lora") + 2]
+    assert ["--cache-type-k", "q8_0"] == argv[argv.index("--cache-type-k"):argv.index("--cache-type-k") + 2]
+    assert ["--cache-type-v", "q8_0"] == argv[argv.index("--cache-type-v"):argv.index("--cache-type-v") + 2]
+
+
 async def test_idle_sleeper_does_not_stop_active_request(sections):
     router = mr.Router(sections, llama_server="", mlx_python="", logs_dir=None)
     proc = FakeProcess()
