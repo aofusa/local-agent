@@ -80,23 +80,24 @@ LAN に出すのは開発用の到達であり、LangSmith へのクラウドデ
 - 検索の通信を開くのは LangGraph（オーケストレータ）だけである。llama-server にはプロキシを渡さない。モデルが出すツール呼び出しは、オーケストレータが URL の許可判定をしてから実行する。
 - 検索用のモデル（Bonsai 系と Qwen heretic 系）は、PrismML の llama.cpp fork（`BONSAI_LLAMA_SERVER`。27B のルータと同じ build）の個別の llama-server だけで動かす。27B のルータのプリセットにも ComfyUI にも入れない。常駐させず、使い終わったら PID を kill する。llama-server には起動ごとにランダムな `--api-key` を付ける。例外は、利用者が推論モデルとして選べる Ternary-Bonsai-2.5-27B abliterated（`config/host_models.json` の `bonsai-2.5-27b-abliterated`）で、これはルータのプリセットの節として載る（同じ GGUF を参照し、二重に置かない）。検索の代理リーダーとしては従来どおり個別の llama-server で動く。
 - 画像タブとチャットタブは `job_lock` で直列化する。チャットタブがロックを放すのは、検索用の llama-server がすべて消え、ルータの 27B を unload した後である。
-- ルータの 27B と reader が同時に載らないときは、計画のあとに 27B を unload する。批評と統合は Ternary-Bonsai-2.5-27B abliterated（PTQ1_0）が代理で行う。
+- ルータの推論モデルと reader が同時に載らないときは、計画のあとに推論モデルを一時 unload する（`reload` モード）。`think` モードの中間ラウンドの批評（追加検索要否の判定）は軽量モデル（`bonsai-2-9b-abliterated` 優先、9B 不在時は 27B 等へフォールバック）を都度起動・即停止して行い、全ラウンド終了後の最終統合と主張検証は選択中の推論モデルを再ロードして行う。ルータへ到達できない場合のみ、Ternary-Bonsai-2.5-27B abliterated（PTQ1_0）が代理リーダー（`proxy` モード）として行う。
 - モデルと役割の対応は `config/search_models.json`、実機の検証結果は `tools/bonsai/rank.json`（`scripts/probe-bonsai.ps1`、git 管理外）にある。
 - チャットグラフの kind は `CHAT` / `SEARCH` / `WRITE` / `CODE` / `TO_IMAGE_TAB` の 5 つ（設計は `docs/chat-deep-search-creative-sandbox.md`）。1 本の `chat` グラフの中で分岐し、グラフを増やさない。文章とコードを書くのはルータの 27B で、検索モデルと画像用プロンプトは使わない。`/docs`（ローカル文書）は v0.8.0 で削除した。行頭の `/docs` は特別扱いせず、ふつうの文として振り分ける。
 - モードは `configurable.mode` の `fast` / `think` / `auto`（UI の「速い / 思考 / 自動」。無指定は `fast`、`auto` はルールとルータの判定で片方を選ぶ）。変わるのは予算と思考トークンだけ: 検索は 1 ラウンド / 下位問いの充足判定で最大 4 ラウンド・12 ページ（時間の予算 `SEARCH_WALL_CLOCK_S` は既定で無し）、文章は一発 / アウトライン→本文→差分推敲、コードは生成のみ / 承認後に Docker で実行（最大 2 回）。思考トークンは回答本文に混ぜない。
 - コードの実行は `src/furry_agent/sandbox.py` だけが行う（`python:3.12-slim`、`--network none`、`--read-only`、`/work` のみマウント、2g / 2 CPU / 256 pids、`--cap-drop ALL`、非 root、60 秒、argv のみ）。承認（HITL）前に実行しない。サンドボックスは `job_lock` を握らない。
-- 主張の検証（`CLAIM_VERIFY=1`）は、検索で、批評と同じ代理リーダーのプロセスで抽出 → 判定 → 統合 → 監査を行い、`claim_drop` が支持されない文を削除する（言い換えない）。採否を決めるのはオーケストレータの門（`claim_verify.gate`: 実在するカード、20 字の一致または数値・固有名詞、カードに無い数値は不可）で、モデルの判定は参考にとどめる。検証段は通信しない、ルータの 27B を載せ直さない、ツールを渡さない。失敗時の既定（`CLAIM_VERIFY_FAIL_OPEN=0`）は無監査の回答を出さず抜粋だけを返す。`job_lock` は監査が終わり、検索用の llama-server が消え、ルータの 27B を unload するまで放さない。
+- 主張の検証（`CLAIM_VERIFY=1`）は、検索の最終段で、統合と同じリーダー（`resident` / `reload` モードでは選択中の推論モデル、`proxy` モードでは代理リーダー）で抽出 → 判定 → 統合 → 監査を行い、`claim_drop` が支持されない文を削除する（言い換えない）。採否を決めるのはオーケストレータの門（`claim_verify.gate`: 実在するカード、20 字の一致または数値・固有名詞、カードに無い数値は不可）で、モデルの判定は参考にとどめる。検証段は通信しない、ツールを渡さない。失敗時の既定（`CLAIM_VERIFY_FAIL_OPEN=0`）は無監査の回答を出さず抜粋だけを返す。`job_lock` は監査が終わり、検索用の llama-server が消え、ルータの推論モデルを unload するまで放さない。
 - 自律モード（`control_nodes.py`）: 思考モード（「自動」で思考になったものを含む）で、検索・文章・コードのうち 2 つ以上、または結果に応じて次が決まる接続（「〜してから」「根拠を確認して」など）を含む依頼だけが入る（`router.is_compound`）。接頭辞・`configurable.task`・添付・続き・速いモードは入らない。27B（ルータに届かなければ代理リーダー）が `ask_json` で 1 手ずつ JSON の Decision を返し、道具は既存の入口ノード（`plan` / `write_brief` / `code_plan`）へエッジで渡す。道具の終端は `controller_record` に戻る。上限は `CONTROLLER_MAX_STEPS`（既定 3。v0.10.0 から `.env` で 50 まで）と、設定したときだけ掛かる壁時計（`CONTROLLER_WALL_CLOCK_S`、`SEARCH_WALL_CLOCK_S` を超えない）、同じ道具と同じ依頼文の再実行は禁止。画像は生成せず画像タブへ案内する（`graph.py` は呼ばない）。章の確認とコンテナ実行の承認は残す。グラフは増やさない。
 
 既定の役割（採否の理由と実測は `docs/usage.md`「検索で使うモデルと採否」と実装記録 §4）:
 
 | 役割 | モデル | 予備 |
 |---|---|---|
-| 計画 | ルータの Qwen3.8 27B abliterated（計画のあと unload） | 代理リーダー |
-| ルータ | Qwen3-1.7B-heretic | Qwen3.5-4B-heretic |
-| フィルタ | Bonsai-4B | Qwen3-1.7B-heretic、Qwen3-0.6B-heretic |
-| reader | Ternary-Bonsai-8B（最大 3 体） | Qwen3.5-4B-heretic、Bonsai-8B、Qwen3-1.7B-heretic |
-| 批評・統合 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、代理リーダー） | Ternary-Bonsai-2.5-27B、Qwen3.5-4B-heretic、Ternary-Bonsai-8B |
+| 計画 | ルータの選択中推論モデル（非同居時は検索中一時 unload） | 代理リーダー |
+| ルータ | Ternary-Bonsai-2-4B abliterated（PTQ1_0 + AtomicChat LoRA） | Bonsai-2-2B abliterated、Qwen3-1.7B-heretic |
+| フィルタ | Ternary-Bonsai-2-4B abliterated（PTQ1_0 + AtomicChat LoRA） | Bonsai-2-2B abliterated、Bonsai-4B、Qwen3-1.7B-heretic |
+| reader | Ternary-Bonsai-2-9B abliterated（PTQ1_0 + AtomicChat LoRA、最大 3 体） | Bonsai-2-9B PQ2_0、Bonsai-2-4B、Ternary-Bonsai-8B |
+| 批評（中間ラウンド） | Ternary-Bonsai-2-9B abliterated（`reload` 時は都度起動・即停止） | Bonsai-2-9B PQ2_0、Ternary-Bonsai-2.5-27B abliterated |
+| 最終統合・主張検証 | ルータの選択中推論モデル（`reload` 時は reader 終了後に再ロード） | Ternary-Bonsai-2.5-27B abliterated（ルータ不在時の代理） |
 
 Qwen3-0.6B-heretic は旧形式のルータの検証に落ちたため、フィルタの最後の予備に使う。v0.5.0 のルータ（`kind` を返す形式）の検証には合格したので、ルータの 3 番手にも入る（`tools/bonsai/rank.json`）。1-bit の Bonsai-8B は reader の予備にとどめる。
 

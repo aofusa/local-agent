@@ -138,6 +138,12 @@
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - **軽量検索モデルの無検閲 Bonsai 2 移行で採らなかった候補（2026-12）**: `Huihui-Qwen3.5-9B-abliterated`（Q4_K_M 5.63 GB / IQ4_XS 5.10 GB）は Bonsai 2 9B（2.00 GB）の 2.5〜2.8 倍の容量で Ally X での reader 並列を圧迫するため不採用。`Huihui-Qwen3.5-4B / 2B-abliterated`（2.71 GB / 1.27 GB）も Bonsai 2 4B（0.95 GB）より重いため不採用。`AtomicChat/LFM3-1.7B-Uncensored-GGUF` は Apache-2.0 ではない独自ライセンスのため不採用。なお `GET /lora-adapters` で AtomicChat LoRA が `scale: 1.0` で適用されていることも確認済み。
 - **軽量モデル更新後の全 5 系統ライブ E2E（Ally X、`muse-glimmer-1.5-30b-uncensored` 既定構成、2026-12-22）**: チャット（PASS, 104.4s）、Tor 検索（PASS, 288.9s — `bonsai-2-4b-abliterated` filter 3.1s 起動・`bonsai-2-9b-abliterated` worker cards=3・`bonsai-2.5-27b-abliterated` 代理リーダー、`verified=True`・出典付き回答）、`cirka` コーディング（PASS, 259.3s, バグ修正＋`unittest` 2/2 OK）、画像生成 SDXL（PASS, 223.0s, 1.26 MB PNG）、動画生成 Wan 2.2 I2V（PASS, 1,678.7s, `/media/video/` HTTP 200・656 KB MP4）。
+- **検索最終段の推論モデル統一（`reload` モード）と `critique` モデル比較（2026-12-22）**:
+  - 検索終了後の最終統合・主張検証（`claim_extract` / `claim_verify` / `synthesize` / `claim_audit`）を代理リーダーから選択中の推論モデル（ルータ再ロード）へ統一した（`proxy` 代理リーダーはルータ不在時のフォールバックへ変更）。
+  - `think` モードの中間ラウンド `critique` について、`bonsai-2-9b-abliterated`（8k）と `bonsai-2.5-27b-abliterated`（32k）を 4 シナリオ（部分未回答・全回答済・矛盾検出・複数未回答）× 3 回反復（各 12 試技）で実測比較した。
+    - `bonsai-2-9b-abliterated`: 起動中央値 **2.38 s**、メモリ **2,766 MB**、レイテンシ **5.39 s**、JSON **12/12**、追加検索要否判定 **12/12**、矛盾検出 OK、サブクエスチョン完全一致 10/12。
+    - `bonsai-2.5-27b-abliterated`: 起動中央値 4.44 s、メモリ 8,377 MB、レイテンシ 26.52 s、JSON 12/12、追加検索要否判定 12/12、矛盾検出 OK、サブクエスチョン完全一致 12/12。
+  - 最終統合・主張検証は上位の推論モデルが担うため、中間ラウンドの追加検索判定は **4.9 倍高速・メモリ 1/3** の `bonsai-2-9b-abliterated` を第 1 優先に採用した（9B 不在の Mac 最小構成等では `bonsai-2.5-27b-abliterated` へ自動フォールバック）。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
 - macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合。v0.14.2 から Bonsai 2.5 27B abliterated）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
 

@@ -2,6 +2,9 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- 検索最終段（主張検証・統合）の推論モデル統一（`reload` モード）と `read()` LoRA 引き継ぎ修正（2026-12-22）:
+  - `src/furry_agent/chat_graph.py` の `read()` で `Selection` 再構築時に `reader_lora_path` / `reader_lora_scale` が欠落していた問題を修正し、worker でも AtomicChat Uncensored LoRA が確実に適用されるようにした。
+  - ルータの推論モデルが reader と同居できない場合を `reload` モードとし、検索ラウンド中のみ一時 unload → `think` モード中間ラウンドの `critique` は軽量モデル（4 シナリオ × 3 回比較で 4.9 倍高速・メモリ 1/3・追加検索要否 12/12 の `bonsai-2-9b-abliterated` を第 1 優先）を都度起動・即停止 → 全ラウンド終了後に選択中の推論モデルを 1 回だけ再ロードして `claim_extract` / `claim_verify` / `synthesize` / `claim_audit` を一貫実行する方式へ更新（代理リーダーはルータ不在時のフォールバックに変更）。
 - 検索パイプラインの軽量モデルを無検閲 Ternary-Bonsai-2（9B / 4B / 2B + AtomicChat Uncensored LoRA）へ更新（2026-12-22）:
   - `config/search_models.json`、`src/furry_agent/bonsai_select.py`、`bonsai_worker.py`、`chat_models.py`、`bonsai_probe.py`、`scripts/setup-search-models.ps1/.sh` に任意 `lora`（`--lora` / `--lora-scaled`）サポートを追加し、ベース GGUF の ternary 重みを無劣化のまま無検閲化できるようにした。
   - `bonsai-2-9b-abliterated`（PTQ1_0 + AtomicChat LoRA、worker 第1優先）、`bonsai-2-9b-pq2-abliterated`（PQ2_0 + AtomicChat LoRA、worker 第2優先）、`bonsai-2-4b-abliterated`（PTQ1_0 + AtomicChat LoRA、route / filter 第1優先）、`bonsai-2-2b-abliterated`（PTQ1_0 + AtomicChat LoRA、route / filter 第2優先）を追加（旧軽量モデルはフォールバックとして残置）。
