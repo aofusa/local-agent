@@ -34,7 +34,7 @@ def _server(config: RunnableConfig | None, settings: ChatSettings, selection: Se
         return factory(selection, port)
     ctx = max(settings.ctx, LEADER_CTX) if selection.model.large else settings.ctx
     return LlamaServer(settings.llama_server, selection.path, port, ctx, selection.ngl, selection.model.label,
-                       settings.logs_dir)
+                       settings.logs_dir, lora_path=selection.lora_path, lora_scale=selection.lora_scale)
 
 
 def _search_client(config: RunnableConfig | None, settings: ChatSettings, tag: str):

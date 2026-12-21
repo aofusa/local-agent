@@ -36,22 +36,35 @@ $selected = @(ConvertTo-ObjectArray $catalog.models | Where-Object { -not $Model
 $unknown = @($Models | Where-Object { $_ -notin @(ConvertTo-ObjectArray $catalog.models | ForEach-Object { $_.id }) })
 if ($unknown) { throw "不明なモデル id: $($unknown -join ', ')" }
 
-$needed = ($selected | Where-Object { -not (Test-Path (Join-Path $Dir $_.file)) -or (Get-Item (Join-Path $Dir $_.file)).Length -ne [int64]$_.size } |
+$items = @()
+$seenFiles = @{}
+foreach ($m in $selected) {
+    if (-not $seenFiles.ContainsKey($m.file)) {
+        $seenFiles[$m.file] = $true
+        $items += [pscustomobject]@{ label = $m.label; repo = $m.repo; file = $m.file; size = [int64]$m.size; sha256 = $m.sha256 }
+    }
+    if ($m.PSObject.Properties["lora"] -and $m.lora -and -not $seenFiles.ContainsKey($m.lora.file)) {
+        $seenFiles[$m.lora.file] = $true
+        $items += [pscustomobject]@{ label = "$($m.label) LoRA"; repo = $m.lora.repo; file = $m.lora.file; size = [int64]$m.lora.size; sha256 = $m.lora.sha256 }
+    }
+}
+
+$needed = ($items | Where-Object { -not (Test-Path (Join-Path $Dir $_.file)) -or (Get-Item (Join-Path $Dir $_.file)).Length -ne $_.size } |
     Measure-Object -Property size -Sum).Sum
 $free = (Get-PSDrive -Name (Split-Path -Qualifier $Dir).TrimEnd(':')).Free
 if ($needed -and $needed -gt $free) { throw ("空き容量が足りません: 必要 {0:N1} GB / 空き {1:N1} GB" -f ($needed / 1GB), ($free / 1GB)) }
 
-foreach ($m in $selected) {
+foreach ($m in $items) {
     $path = Join-Path $Dir $m.file
-    Write-Step ("{0}  {1:N2} GB" -f $m.label, ([int64]$m.size / 1GB))
-    if ((Test-Path $path) -and (Get-Item $path).Length -eq [int64]$m.size) {
+    Write-Step ("{0}  {1:N2} GB" -f $m.label, ($m.size / 1GB))
+    if ((Test-Path $path) -and (Get-Item $path).Length -eq $m.size) {
         if ($Verify -and (Get-FileSha256 $path) -ne $m.sha256) { throw "SHA-256 が一致しません: $path（削除して再実行してください）" }
         Write-Ok "取得済み: $path"; continue
     }
     # Through the Hugging Face cache: a model `hf download` already fetched is linked, not downloaded again.
     $part = "$path.part"
-    Get-HfFile $m.repo $m.file $part $m.sha256 ([int64]$m.size)
-    if ((Get-Item $part).Length -ne [int64]$m.size) { throw "サイズが一致しません: $part（期待 $($m.size)）" }
+    Get-HfFile $m.repo $m.file $part $m.sha256 $m.size
+    if ((Get-Item $part).Length -ne $m.size) { throw "サイズが一致しません: $part（期待 $($m.size)）" }
     $actual = Get-FileSha256 $part
     if ($actual -ne $m.sha256) { Remove-Item $part; throw "SHA-256 が一致しません: $($m.file)（期待 $($m.sha256) / 実際 $actual）" }
     Move-Item -Force $part $path

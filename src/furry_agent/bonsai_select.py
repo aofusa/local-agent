@@ -25,6 +25,15 @@ class SelectionError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class LoraSpec:
+    file: str
+    size: int = 0
+    repo: str = ""
+    sha256: str = ""
+    scale: float = 1.0
+
+
+@dataclass(frozen=True)
 class ModelSpec:
     id: str
     label: str
@@ -33,10 +42,23 @@ class ModelSpec:
     mem_mb: int
     cls: str = "small"
     repo: str = ""
+    lora: LoraSpec | None = None
 
     @property
     def large(self) -> bool:
         return self.cls == LARGE
+
+
+def _parse_lora(raw: dict | None) -> LoraSpec | None:
+    if not raw or not raw.get("file"):
+        return None
+    return LoraSpec(
+        file=str(raw["file"]),
+        size=int(raw.get("size", 0)),
+        repo=str(raw.get("repo", "")),
+        sha256=str(raw.get("sha256", "")),
+        scale=float(raw.get("scale", 1.0)),
+    )
 
 
 @dataclass
@@ -50,7 +72,8 @@ class Catalog:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         models = {
             m["id"]: ModelSpec(m["id"], m.get("label", m["id"]), m["file"], int(m.get("size", 0)),
-                               int(m.get("mem_mb", 2000)), m.get("class", "small"), m.get("repo", ""))
+                               int(m.get("mem_mb", 2000)), m.get("class", "small"), m.get("repo", ""),
+                               _parse_lora(m.get("lora")))
             for m in raw["models"]
         }
         tasks = {task: [i for i in raw.get("tasks", {}).get(task, []) if i in models] for task in TASKS}
@@ -101,6 +124,8 @@ class Selection:
     path: Path
     ngl: int = 99
     skipped: dict[str, str] = field(default_factory=dict)
+    lora_path: Path | None = None
+    lora_scale: float = 1.0
 
 
 def free_memory_mb() -> int:
@@ -166,8 +191,13 @@ def available_models(catalog: Catalog, models_dir: Path) -> dict[str, Path]:
     found = {}
     for spec in catalog.models.values():
         path = Path(models_dir) / spec.file
-        if path.is_file() and (not spec.size or path.stat().st_size == spec.size):
-            found[spec.id] = path
+        if not (path.is_file() and (not spec.size or path.stat().st_size == spec.size)):
+            continue
+        if spec.lora:
+            lora_path = Path(models_dir) / spec.lora.file
+            if not (lora_path.is_file() and (not spec.lora.size or lora_path.stat().st_size == spec.lora.size)):
+                continue
+        found[spec.id] = path
     return found
 
 
@@ -214,6 +244,9 @@ def select_model(task: str, catalog: Catalog, rank: Rank, available: dict[str, P
         if width <= 0:
             skipped[model_id] = f"メモリ不足（必要 {need} MB / 空き {free_mb} MB − 予約 {reserve_mb} MB）"
             continue
-        return Selection(task, spec, int(width), need, available[model_id], rank.ngl(model_id), skipped)
+        lora_path = available[model_id].parent / spec.lora.file if spec.lora else None
+        lora_scale = spec.lora.scale if spec.lora else 1.0
+        return Selection(task, spec, int(width), need, available[model_id], rank.ngl(model_id), skipped,
+                         lora_path, lora_scale)
     detail = "、".join(f"{catalog.models[k].label}: {v}" for k, v in skipped.items()) or "候補がありません"
     raise SelectionError(f"{task} に使えるモデルがありません（{detail}）")

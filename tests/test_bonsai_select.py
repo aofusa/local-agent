@@ -11,18 +11,27 @@ CATALOG = Catalog.load(ROOT / "config" / "search_models.json")
 ALL = {m: Path(f"/models/{s.file}") for m, s in CATALOG.models.items()}
 
 
-def test_catalog_has_the_eight_models_and_user_roles():
-    assert set(CATALOG.models) == {"bonsai-8b", "ternary-8b", "bonsai-4b", "bonsai-2.5-27b", "bonsai-2.5-27b-abliterated",
-                                   "qwen3.5-4b-heretic", "qwen3-1.7b-heretic", "qwen3-0.6b-heretic"}
+def test_catalog_has_the_models_and_user_roles():
+    assert set(CATALOG.models) == {
+        "bonsai-2-9b-abliterated", "bonsai-2-9b-pq2-abliterated",
+        "bonsai-2-4b-abliterated", "bonsai-2-2b-abliterated",
+        "bonsai-8b", "ternary-8b", "bonsai-4b", "bonsai-2.5-27b", "bonsai-2.5-27b-abliterated",
+        "qwen3.5-4b-heretic", "qwen3-1.7b-heretic", "qwen3-0.6b-heretic",
+    }
     assert CATALOG.tasks["synthesize"][0] == "bonsai-2.5-27b-abliterated"
     assert CATALOG.tasks["critique"][0] == "bonsai-2.5-27b-abliterated"
-    assert CATALOG.tasks["worker"][:2] == ["ternary-8b", "qwen3.5-4b-heretic"]
-    assert CATALOG.tasks["route"][0] == "qwen3-1.7b-heretic"
-    assert CATALOG.tasks["filter"][0] == "bonsai-4b"
+    assert CATALOG.tasks["worker"][0] == "bonsai-2-9b-abliterated"
+    assert "ternary-8b" in CATALOG.tasks["worker"]
+    assert CATALOG.tasks["route"][0] == "bonsai-2-4b-abliterated"
+    assert CATALOG.tasks["filter"][0] == "bonsai-2-4b-abliterated"
     # 1-bit Bonsai-8B and Qwen3-0.6B are only fallbacks.
     assert CATALOG.tasks["worker"].index("bonsai-8b") > CATALOG.tasks["worker"].index("qwen3.5-4b-heretic")
     assert CATALOG.tasks["route"][-1] == "qwen3-0.6b-heretic"
     assert CATALOG.models["bonsai-2.5-27b-abliterated"].file == "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf"
+    assert CATALOG.models["bonsai-2-9b-abliterated"].lora is not None
+    assert CATALOG.models["bonsai-2-9b-abliterated"].lora.file == "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf"
+    assert CATALOG.models["bonsai-2-4b-abliterated"].lora is not None
+    assert CATALOG.models["bonsai-2-2b-abliterated"].lora is not None
 
 
 def test_large_model_never_chosen_while_leader_resident():
@@ -41,19 +50,23 @@ def test_comfy_resident_also_excludes_large():
 
 
 def test_width_is_bounded_by_memory_and_falls_back_to_smaller_model():
-    mem = CATALOG.models["ternary-8b"].mem_mb
+    mem = CATALOG.models["bonsai-2-9b-abliterated"].mem_mb
     sel = select_model("worker", CATALOG, Rank(), ALL, 3072 + 2 * mem + 10, leader_resident=False, max_width=3)
-    assert sel.model.id == "ternary-8b" and sel.width == 2
-    # Not even one ternary-8b fits: the next candidate that fits is used.
+    assert sel.model.id == "bonsai-2-9b-abliterated" and sel.width == 2
+    assert sel.lora_path == Path("/models/Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf")
+    assert sel.lora_scale == 1.0
+    # Not even one 9B fits: the next candidate that fits is used.
     small = CATALOG.models["qwen3-1.7b-heretic"].mem_mb
     sel = select_model("worker", CATALOG, Rank(), ALL, 3072 + small + 1, leader_resident=False, max_width=3)
     assert sel.model.id == "qwen3-1.7b-heretic" and sel.width == 1
+    assert sel.lora_path is None
     with pytest.raises(SelectionError, match="メモリ不足"):
         select_model("worker", CATALOG, Rank(), ALL, 3000, leader_resident=False)
 
 
 def test_missing_files_and_failed_probe_are_skipped(tmp_path):
-    available = {k: v for k, v in ALL.items() if k != "ternary-8b"}
+    available = {k: v for k, v in ALL.items() if k not in {
+        "bonsai-2-9b-abliterated", "bonsai-2-9b-pq2-abliterated", "bonsai-2-4b-abliterated", "ternary-8b"}}
     rank_file = tmp_path / "rank.json"
     rank_file.write_text(json.dumps({"models": {"qwen3.5-4b-heretic": {"tasks": {"worker": False}},
                                                 "bonsai-8b": {"tasks": {"worker": True}, "mem_mb": 1500}}}),
@@ -70,7 +83,7 @@ def test_rank_order_overrides_catalog_order(tmp_path):
                                      "models": {m: {"tasks": {"worker": True}} for m in CATALOG.models}}),
                          encoding="utf-8")
     rank = Rank.load(rank_file)
-    assert task_order(CATALOG, rank, "worker")[:3] == ["qwen3.5-4b-heretic", "ternary-8b", "bonsai-8b"]
+    assert task_order(CATALOG, rank, "worker")[:3] == ["qwen3.5-4b-heretic", "ternary-8b", "bonsai-2-9b-abliterated"]
     assert select_model("worker", CATALOG, rank, ALL, 30000, leader_resident=False).model.id == "qwen3.5-4b-heretic"
 
 
@@ -91,6 +104,19 @@ def test_available_models_checks_size(tmp_path):
     spec = CATALOG.models["bonsai-4b"]
     (tmp_path / spec.file).write_bytes(b"x" * 10)  # partial download
     assert available_models(CATALOG, tmp_path) == {}
+
+
+def test_available_models_requires_lora_file_when_configured(tmp_path):
+    from furry_agent.bonsai_select import LoraSpec, ModelSpec
+
+    spec = ModelSpec("b9", "B9", "b9.gguf", 5, 3000, "small", lora=LoraSpec("b9-lora.gguf", 3, scale=1.0))
+    cat = Catalog({"b9": spec}, {"worker": ["b9"]})
+    (tmp_path / "b9.gguf").write_bytes(b"12345")
+    assert available_models(cat, tmp_path) == {}  # missing LoRA
+    (tmp_path / "b9-lora.gguf").write_bytes(b"12")  # partial LoRA
+    assert available_models(cat, tmp_path) == {}
+    (tmp_path / "b9-lora.gguf").write_bytes(b"123")
+    assert available_models(cat, tmp_path) == {"b9": tmp_path / "b9.gguf"}
 
 
 def test_free_memory_is_positive():

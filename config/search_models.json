@@ -7,6 +7,78 @@
   "llama_branch": "prism",
   "models": [
     {
+      "id": "bonsai-2-9b-abliterated",
+      "label": "Ternary-Bonsai-2-9B abliterated (PTQ1_0 + AtomicChat LoRA)",
+      "repo": "prism-ml/Ternary-Bonsai-2-9B-gguf",
+      "file": "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+      "size": 1997486976,
+      "sha256": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+      "lora": {
+        "repo": "AtomicChat/Ternary-Bonsai-2-9B-Uncensored-LoRA-GGUF",
+        "file": "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf",
+        "size": 3155424,
+        "sha256": "861b9c099fb5cd81438ba85bad30590847c777b1e18112586be7f4f9ae5fb07b",
+        "scale": 1.0
+      },
+      "mem_mb": 3200,
+      "class": "small",
+      "thinking": "qwen3"
+    },
+    {
+      "id": "bonsai-2-9b-pq2-abliterated",
+      "label": "Ternary-Bonsai-2-9B abliterated (PQ2_0 + AtomicChat LoRA)",
+      "repo": "prism-ml/Ternary-Bonsai-2-9B-gguf",
+      "file": "Ternary-Bonsai-2-9B-PQ2_0.gguf",
+      "size": 2416851840,
+      "sha256": "7a89ab48f5038c704480f60781f9b8d4035351f5f6beb7d11fad80001fde23f9",
+      "lora": {
+        "repo": "AtomicChat/Ternary-Bonsai-2-9B-Uncensored-LoRA-GGUF",
+        "file": "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf",
+        "size": 3155424,
+        "sha256": "861b9c099fb5cd81438ba85bad30590847c777b1e18112586be7f4f9ae5fb07b",
+        "scale": 1.0
+      },
+      "mem_mb": 3600,
+      "class": "small",
+      "thinking": "qwen3"
+    },
+    {
+      "id": "bonsai-2-4b-abliterated",
+      "label": "Ternary-Bonsai-2-4B abliterated (PTQ1_0 + AtomicChat LoRA)",
+      "repo": "prism-ml/Ternary-Bonsai-2-4B-gguf",
+      "file": "Ternary-Bonsai-2-4B-PTQ1_0.gguf",
+      "size": 949549920,
+      "sha256": "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60",
+      "lora": {
+        "repo": "AtomicChat/Ternary-Bonsai-2-4B-Uncensored-LoRA-GGUF",
+        "file": "Ternary-Bonsai-2-4B-Uncensored-LoRA.gguf",
+        "size": 2368992,
+        "sha256": "605e9dfba951a2ddd86b4975fcb2d064cebb6a284ebec396d5b93d58710138a9",
+        "scale": 1.0
+      },
+      "mem_mb": 2000,
+      "class": "small",
+      "thinking": "qwen3"
+    },
+    {
+      "id": "bonsai-2-2b-abliterated",
+      "label": "Ternary-Bonsai-2-2B abliterated (PTQ1_0 + AtomicChat LoRA)",
+      "repo": "prism-ml/Ternary-Bonsai-2-2B-gguf",
+      "file": "Ternary-Bonsai-2-2B-PTQ1_0.gguf",
+      "size": 429183456,
+      "sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+      "lora": {
+        "repo": "AtomicChat/Ternary-Bonsai-2-2B-Uncensored-LoRA-GGUF",
+        "file": "Ternary-Bonsai-2-2B-Uncensored-LoRA.gguf",
+        "size": 1187136,
+        "sha256": "72e3e2cfc8ed963015a94dde0977e9cb87354d1d7785b9ed5f56ae13c72c92e8",
+        "scale": 1.0
+      },
+      "mem_mb": 1400,
+      "class": "small",
+      "thinking": "qwen3"
+    },
+    {
       "id": "bonsai-8b",
       "label": "Bonsai-8B (1-bit Q1_0)",
       "repo": "prism-ml/Bonsai-8B-gguf",
@@ -98,6 +170,8 @@
   "_tasks": "Preference order per task before probing (Grok-style graph: route -> plan -> search -> read -> critique -> synthesize). route = classify an ambiguous chat message (search or not) and rewrite the query (Qwen3-1.7B); plan = split the question into search intents when the router's Qwen3.8 27B is not used; filter = relevant / not relevant on titles and snippets (Bonsai-4B); worker = the reader: opens pages with a tool call and extracts fact cards (Ternary-Bonsai-8B); critique = coverage gaps for at most one more search; synthesize = the single cited answer. critique and synthesize run on the Ternary-Bonsai-2.5-27B abliterated proxy when the 27B does not fit next to the readers. Bonsai-8B (1-bit) and Qwen3-0.6B are kept only as last fallbacks.",
   "tasks": {
     "route": [
+      "bonsai-2-4b-abliterated",
+      "bonsai-2-2b-abliterated",
       "qwen3-1.7b-heretic",
       "qwen3.5-4b-heretic",
       "qwen3-0.6b-heretic"
@@ -105,15 +179,22 @@
     "plan": [
       "bonsai-2.5-27b-abliterated",
       "bonsai-2.5-27b",
+      "bonsai-2-9b-abliterated",
+      "bonsai-2-9b-pq2-abliterated",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ],
     "filter": [
+      "bonsai-2-4b-abliterated",
+      "bonsai-2-2b-abliterated",
       "bonsai-4b",
       "qwen3-1.7b-heretic",
       "qwen3-0.6b-heretic"
     ],
     "worker": [
+      "bonsai-2-9b-abliterated",
+      "bonsai-2-9b-pq2-abliterated",
+      "bonsai-2-4b-abliterated",
       "ternary-8b",
       "qwen3.5-4b-heretic",
       "bonsai-8b",
@@ -123,12 +204,16 @@
     "critique": [
       "bonsai-2.5-27b-abliterated",
       "bonsai-2.5-27b",
+      "bonsai-2-9b-abliterated",
+      "bonsai-2-9b-pq2-abliterated",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ],
     "synthesize": [
       "bonsai-2.5-27b-abliterated",
       "bonsai-2.5-27b",
+      "bonsai-2-9b-abliterated",
+      "bonsai-2-9b-pq2-abliterated",
       "qwen3.5-4b-heretic",
       "ternary-8b"
     ]

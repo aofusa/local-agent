@@ -17,9 +17,16 @@ ids = {m["id"] for m in catalog["models"]}
 unknown = [x for x in wanted if x not in ids]
 if unknown:
     sys.exit("不明なモデル id: " + ", ".join(unknown))
+seen = set()
 for m in catalog["models"]:
     if not wanted or m["id"] in wanted:
-        print(m["id"], m["repo"], m["file"], m["size"], m["sha256"])
+        if m["file"] not in seen:
+            seen.add(m["file"])
+            print(m["id"], m["repo"], m["file"], m["size"], m["sha256"])
+        lora = m.get("lora")
+        if lora and lora["file"] not in seen:
+            seen.add(lora["file"])
+            print(m["id"] + "-lora", lora["repo"], lora["file"], lora["size"], lora["sha256"])
 PY
 )"
 while read -r id repo file size sha; do

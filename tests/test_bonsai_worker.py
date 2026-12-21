@@ -38,17 +38,25 @@ def test_command_line_is_loopback_vulkan_and_thinking_off():
     assert len(key) >= 24 and key != LlamaServer("x", Path("m"), 1).api_key
     assert server.client().api_key == key
     assert server.ctx == 8192 and server.command()[server.command().index("-c") + 1] == "8192"
+    # LoRA flag: --lora for unit scale, --lora-scaled for non-unit scale.
+    cmd_lora = LlamaServer("x", Path("m.gguf"), 1, lora_path=Path("a.gguf"), lora_scale=1.0).command()
+    assert cmd_lora[cmd_lora.index("--lora") + 1] == "a.gguf" and "--lora-scaled" not in cmd_lora
+    cmd_scaled = LlamaServer("x", Path("m.gguf"), 1, lora_path=Path("a.gguf"), lora_scale=1.5).command()
+    assert cmd_scaled[cmd_scaled.index("--lora-scaled") + 1] == "a.gguf:1.5" and "--lora" not in cmd_scaled
 
 
 def test_chat_models_server_uses_8k_for_reader_and_32k_for_large_leader():
-    from furry_agent.bonsai_select import ModelSpec, Selection
+    from furry_agent.bonsai_select import LoraSpec, ModelSpec, Selection
     from furry_agent.chat_models import _server
     from furry_agent.config import ChatSettings
 
     settings = ChatSettings()
-    small = Selection("worker", ModelSpec("ternary-8b", "T8", "t8.gguf", 1, 2700, "small"), 1, 2700, Path("t8.gguf"))
+    small = Selection("worker", ModelSpec("bonsai-2-9b-abliterated", "B9", "b9.gguf", 1, 3200, "small",
+                                          lora=LoraSpec("b9-lora.gguf", 1, scale=1.0)),
+                      1, 3200, Path("b9.gguf"), lora_path=Path("b9-lora.gguf"), lora_scale=1.0)
     large = Selection("synthesize", ModelSpec("bonsai-2.5-27b-abliterated", "B25", "b25.gguf", 1, 6900, "large"), 1, 6900, Path("b25.gguf"))
-    assert _server(None, settings, small, 18181).ctx == 8192
+    srv_small = _server(None, settings, small, 18181)
+    assert srv_small.ctx == 8192 and srv_small.lora_path == Path("b9-lora.gguf") and srv_small.lora_scale == 1.0
     assert _server(None, settings, large, 18190).ctx == 32768
 
 
