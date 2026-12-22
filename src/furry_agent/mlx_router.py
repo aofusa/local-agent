@@ -41,6 +41,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from furry_agent import two_phase
 from furry_agent.model_harness import apply_harness
 
 log = logging.getLogger("furry_agent.mlx_router")
@@ -337,13 +338,22 @@ def make_app(router: Router) -> Starlette:
         except RuntimeError as exc:
             router.active_requests -= 1
             return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
+        original = body
         body, thinking = router.prepare(child, body)
         path = request.url.path
         mlx = child.section.engine == "mlx"
+        # The thoughts first and the guarded output after them, for a model that asks for it.
+        guarded = body if not mlx and two_phase.applies(child.section.settings, body, thinking=thinking, path=path) else None
+        if guarded is not None:
+            body = two_phase.thinking_body(child.section.settings, guarded, original)
         client = httpx.AsyncClient(timeout=httpx.Timeout(10, read=None), trust_env=False)
+
+        async def send(payload: dict) -> httpx.Response:
+            return await client.send(client.build_request("POST", child.url + path, json=payload,
+                                                          headers=router._headers(child)), stream=True)
+
         try:
-            upstream = await client.send(client.build_request("POST", child.url + path, json=body,
-                                                              headers=router._headers(child)), stream=True)
+            upstream = await send(body)
         except Exception:
             await client.aclose()
             router.active_requests -= 1
@@ -351,6 +361,12 @@ def make_app(router: Router) -> Starlette:
         if not body.get("stream"):
             try:
                 data = await upstream.aread()
+                if guarded is not None and upstream.status_code == 200:
+                    data = json.dumps(await two_phase.merged_reply(json.loads(data), guarded, send),
+                                      ensure_ascii=False).encode("utf-8")
+            except two_phase.PhaseError as exc:
+                log.warning("%s: %s", child.section.id, exc)
+                return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
             finally:
                 await upstream.aclose()
                 await client.aclose()
@@ -364,6 +380,11 @@ def make_app(router: Router) -> Starlette:
         async def relay():
             splitter = ThinkSplitter()
             try:
+                if guarded is not None and upstream.status_code == 200:
+                    async for line in two_phase.merged_lines(upstream, guarded, original, send):
+                        router.last_request = time.monotonic()
+                        yield line.encode("utf-8")
+                    return
                 async for line in upstream.aiter_lines():
                     router.last_request = time.monotonic()
                     if mlx and line.startswith("data: ") and line[6:].strip() not in ("", "[DONE]"):

@@ -210,6 +210,8 @@ class HarnessProfile:
     charset_guard: str = ""
     charset_bias: float | bool = False
     charset_scope: str = "all"
+    # The guard covers the output only; the thoughts are generated without it (furry_agent.two_phase).
+    charset_answer_only: bool = False
     prefer_preset_temp: bool = False
     structured_temp: float | None = None
     think_effort: str = ""
@@ -234,6 +236,7 @@ class HarnessProfile:
             charset_guard=settings.get("harness-charset-guard", "").strip().lower(),
             charset_bias=_parse_bias(settings.get("harness-charset-bias")),
             charset_scope=settings.get("harness-charset-scope", "all").strip().lower() or "all",
+            charset_answer_only=_parse_bool(settings.get("harness-charset-answer-only")),
             prefer_preset_temp=_parse_bool(settings.get("harness-prefer-preset-temp")),
             structured_temp=structured_temp,
             think_effort=settings.get("harness-think-effort", "").strip().lower(),
