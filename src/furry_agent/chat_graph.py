@@ -49,7 +49,7 @@ from furry_agent.bonsai_select import Catalog, Selection, SelectionError, select
 from furry_agent.bonsai_worker import Ledger, WorkerError, run_reader
 from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageError, _ask, capped, _cleanup, _conf,
                                      response_time,
-                                     _fail, _final, _held, _history, _is_think, _last_human, _leaders, _ledgers,
+                                     _fail, _final, _held, _history, _is_think, _keep_lock, _last_human, _leaders, _ledgers,
                                      _llm, _lock, _progress, _prompt, _settings, _text_of, check_router_model,
                                      controlled, end_or_record, leader_label, log, model_info)
 from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_LEADER, PORT_ROUTE, PROXY_LABEL,
@@ -445,7 +445,7 @@ async def search(payload: dict, config: RunnableConfig) -> dict:
     """One intent: plain Python through Tor (no model). Never raises."""
     settings = _settings(config)
     intent = payload["intent"]
-    job_lock.renew(payload.get("lock_token"))
+    await _keep_lock(payload.get("lock_token"), config, settings)
     client = _search_client(config, settings, f"{(payload.get('lock_token') or '')[:8]}-s{intent['id']}")
     entry: dict = {"intent_id": intent["id"], "kind": "search", "error": None}
     hits: list[dict] = []
@@ -473,7 +473,7 @@ async def filter_hits(state: ChatState, config: RunnableConfig) -> dict:
     settings = _settings(config)
     llm = _llm(config, settings)
     token = state.get("lock_token")
-    job_lock.renew(token)
+    await _keep_lock(token, config, settings)
     search = dict(state["search"])
     pending = set(search["pending"])
     # A URL found in an earlier round is never read again (§3.2).
@@ -586,7 +586,7 @@ async def read(payload: dict, config: RunnableConfig) -> dict:
     """One reader process for one or more intents. Never raises; the process is always killed."""
     settings = _settings(config)
     search, token = payload["search"], payload.get("lock_token")
-    job_lock.renew(token)
+    await _keep_lock(token, config, settings)
     catalog = await asyncio.to_thread(Catalog.load, settings.catalog_path)
     lora_path = Path(search["reader_lora_path"]) if search.get("reader_lora_path") else None
     lora_scale = float(search.get("reader_lora_scale", 1.0))
@@ -664,7 +664,7 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
     settings = _settings(config)
     llm = _llm(config, settings)
     token = state.get("lock_token")
-    job_lock.renew(token)
+    await _keep_lock(token, config, settings)
     search = dict(state["search"])
     cards = state.get("cards") or []
     logs = state.get("logs") or []
@@ -756,7 +756,7 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
     llm = _llm(config, settings)
     search = dict(state["search"])
     token = state.get("lock_token")
-    job_lock.renew(token)
+    await _keep_lock(token, config, settings)
     cards = state.get("cards") or []
     hits = state.get("hits") or []
     logs = state.get("logs") or []

@@ -358,6 +358,9 @@ async def _cleanup(token: str | None, llm: LlamaRouter | None = None, unload: bo
             job_lock.release(token)
 
 
+RESUME_POLL_S = 1.0
+
+
 async def _image_tab_busy(config: RunnableConfig | None, settings: ChatSettings) -> bool:
     comfy = _comfy(config, settings)
     if comfy is None:
@@ -391,6 +394,26 @@ async def _lock(state: ChatState, config: RunnableConfig | None, settings: ChatS
         job_lock.renew(token)
         await asyncio.sleep(2.0)
     return token
+
+
+async def _keep_lock(token: str | None, config: RunnableConfig | None, settings: ChatSettings) -> None:
+    """Every later node of the run starts here: renew the lease, or take the lock back when this process does not know
+    the token (a run resumed after a LangGraph restart, or a lease that ran out). Otherwise cirka or another tab would
+    load its model under the running search. Parallel nodes share the token, so the first one takes it for all.
+    JOB_LOCK_TIMEOUT_S does not apply: the run was already admitted."""
+    if not token:
+        return
+    waited = False
+    while not job_lock.holds(token):
+        # ComfyUI first: the image tab gives the lock back once its prompt is queued.
+        if not await _image_tab_busy(config, settings) and job_lock.adopt(token, "chat"):
+            log.info("job lock taken back for a resumed run")
+            break
+        if not waited:
+            log.info("resumed run waits for the job lock (%s)", job_lock.holder or "ComfyUI")
+            waited = True
+        await asyncio.sleep(RESUME_POLL_S)
+    job_lock.renew(token)
 
 
 @contextlib.asynccontextmanager

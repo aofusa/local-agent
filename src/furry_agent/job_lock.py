@@ -82,6 +82,14 @@ class JobLock:
         if token and self._holder and self._holder.token == token:
             self._holder.expires = time.monotonic() + self.lease_s
 
+    def adopt(self, token: str, tab: str) -> bool:
+        """Hold the lock under an existing ``token`` again, if it is free. A LangGraph run that continues from its
+        checkpoint after a server restart still carries its token, but the lock (process memory) is gone."""
+        self._expire()
+        if self._holder is None:
+            self._holder = _Holder(token, tab, time.monotonic() + self.lease_s)
+        return self._holder.token == token
+
     def release(self, token: str | None) -> bool:
         if token and self._holder and self._holder.token == token:
             self._holder = None

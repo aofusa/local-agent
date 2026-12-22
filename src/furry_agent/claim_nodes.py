@@ -29,11 +29,10 @@ from pydantic import BaseModel
 from furry_agent import claim_verify as cv, search_agent as sa
 from furry_agent.bonsai_select import SelectionError
 from furry_agent.bonsai_worker import WorkerError
-from furry_agent.chat_common import (RESET, ChatState, _cleanup, _held, _llm, _progress, _prompt, _settings,
+from furry_agent.chat_common import (RESET, ChatState, _cleanup, _held, _keep_lock, _llm, _progress, _prompt, _settings,
                                      log)
 from furry_agent.chat_models import _leader_client
 from furry_agent.config import ChatSettings, env_int
-from furry_agent.job_lock import job_lock
 from furry_agent.llm_client import LLMError
 
 T = TypeVar("T", bound=BaseModel)
@@ -100,7 +99,7 @@ async def _call(state: ChatState, config: RunnableConfig, search: dict, stage: s
     """One verification call on the leader within what is left of CLAIM_TIMEOUT_S. (value, error)."""
     settings = _settings(config)
     token = state.get("lock_token")
-    job_lock.renew(token)
+    await _keep_lock(token, config, settings)
     claim = dict(search.get("claim") or {})
     left = _budget(search, settings)
     if left is not None and left <= 0:

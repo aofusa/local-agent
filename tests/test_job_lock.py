@@ -47,3 +47,14 @@ async def test_renew_extends_the_lease():
         await asyncio.sleep(0.05)
         lock.renew(token)
     assert lock.holder == "chat"
+
+
+async def test_adopt_takes_a_free_lock_back_under_the_same_token():
+    lock = JobLock(poll_s=0.01)
+    assert lock.adopt("chat-before-restart", "chat") and lock.holder == "chat"
+    assert lock.adopt("chat-before-restart", "chat")  # a parallel node of the same run
+    assert lock.try_acquire("coder") is None
+    assert lock.release("chat-before-restart")
+    other = lock.try_acquire("coder")
+    assert not lock.adopt("chat-before-restart", "chat") and lock.holder == "coder"
+    lock.release(other)

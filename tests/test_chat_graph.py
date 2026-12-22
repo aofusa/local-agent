@@ -1,5 +1,6 @@
 """The chat tab graph end to end with fakes: no Tor, the LLM router, llama.cpp, ComfyUI or Docker needed."""
 
+import asyncio
 import json
 import re
 import subprocess
@@ -11,7 +12,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from furry_agent import chat_graph
+from furry_agent import chat_common, chat_graph
 from furry_agent.bonsai_select import Catalog
 from furry_agent.config import ChatSettings
 from furry_agent.html_text import SearchHit
@@ -456,6 +457,29 @@ async def test_fast_search_is_one_intent_one_round_without_critique(models_dir):
     trace = message.additional_kwargs["search_trace"]
     assert trace["stop_reason"] == "budget" and trace["round"] == 0 and trace["chat_mode"] == "fast"
     assert all("思考" not in t for t in message.content.splitlines())
+
+
+async def test_a_search_resumed_after_a_restart_takes_its_lock_back(models_dir, monkeypatch):
+    """The checkpoint keeps the run's token, but the lock lives in the process: without taking it back, cirka's turn
+    would load its model under the running search."""
+    monkeypatch.setattr(chat_common, "RESUME_POLL_S", 0.01)
+    world = World()
+    config = _config(world, _settings(models_dir))
+    saver = InMemorySaver()
+    stopped = chat_graph.builder.compile(checkpointer=saver, interrupt_before=["filter"])
+    state = await stopped.ainvoke({"messages": [HumanMessage(content="/search ROG Ally X")]}, config)
+    token = state["lock_token"]
+    assert job_lock.holds(token)
+    job_lock.release(token)  # the restart
+    cirka = job_lock.try_acquire("coder")
+    started = list(world.started)
+    run = asyncio.get_running_loop().create_task(
+        chat_graph.builder.compile(checkpointer=saver).ainvoke(None, config))
+    await asyncio.sleep(0.2)
+    assert not run.done() and world.started == started and job_lock.holds(cirka)  # nothing is loaded under cirka
+    job_lock.release(cirka)
+    state = await asyncio.wait_for(run, 30)
+    assert world.synth and state["lock_token"] is None and job_lock.holder is None
 
 
 async def test_search_proxy_mode_unloads_27b_before_readers_and_cleans_up(models_dir):
