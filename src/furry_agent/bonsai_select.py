@@ -1,9 +1,9 @@
 """Which local model runs which search task, and how many at once (design doc §5.6).
 
-Candidates come from config/search_models.json (8 GGUFs run by the PrismML llama.cpp fork). Per task there is a
-preference order; scripts/probe-bonsai.ps1 writes tools/bonsai/rank.json with what each model actually passed on
-this machine (tool call, JSON, verification, Japanese synthesis), its boot time and the memory it took. At run
-time the order is filtered by: the file exists, the probe passed (when a rank file exists), large 27B-class
+Candidates and their preference order per task come from config/search_models.json (GGUFs run by the PrismML
+llama.cpp fork). scripts/probe-bonsai.ps1 writes tools/bonsai/rank.json with what each model actually passed on
+this machine (tool call, JSON, verification, Japanese synthesis), its boot time and the memory it took; it never
+changes the order, so a catalog change takes effect without a new probe. At run time the order is filtered by: the file exists, the probe passed (when a rank file exists), large 27B-class
 models are not started while the 27B (llama.cpp router) or a ComfyUI checkpoint is resident, and the free memory.
 BONSAI_MODEL pins the worker model; a pinned model that does not fit is refused, never silently replaced.
 """
@@ -82,11 +82,9 @@ class Catalog:
 
 @dataclass
 class Rank:
-    """Probe results: per model {boot_s, mem_mb, tok_s, ngl, tasks: {task: bool}}; order per task."""
+    """Probe results: per model {boot_s, mem_mb, tok_s, ngl, tasks: {task: bool}}. The order is the catalog's."""
 
     models: dict[str, dict] = field(default_factory=dict)
-    order: dict[str, list[str]] = field(default_factory=dict)
-    present: bool = False
 
     @classmethod
     def load(cls, path: Path) -> "Rank":
@@ -94,7 +92,7 @@ class Rank:
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls()
-        return cls(raw.get("models") or {}, raw.get("order") or {}, True)
+        return cls(raw.get("models") or {})
 
     def passed(self, model_id: str, task: str) -> bool:
         """False only for a model the probe ran on this task and that failed; unprobed models are allowed."""
@@ -201,13 +199,6 @@ def available_models(catalog: Catalog, models_dir: Path) -> dict[str, Path]:
     return found
 
 
-def task_order(catalog: Catalog, rank: Rank, task: str) -> list[str]:
-    order = list(rank.order.get(task) or []) if rank.present else []
-    order = [i for i in order if i in catalog.models]
-    # Models the probe did not order keep their catalog position after the probed ones.
-    return order + [i for i in catalog.tasks.get(task, []) if i not in order]
-
-
 def select_model(task: str, catalog: Catalog, rank: Rank, available: dict[str, Path], free_mb: int, *,
                  leader_resident: bool, comfy_resident: bool = False, reserve_mb: int = 3072,
                  max_width: int = 1, override: str = "", exclude: tuple[str, ...] = ()) -> Selection:
@@ -219,7 +210,7 @@ def select_model(task: str, catalog: Catalog, rank: Rank, available: dict[str, P
             raise SelectionError(f"BONSAI_MODEL={override} は config/search_models.json にありません")
         candidates = [override]
     else:
-        candidates = task_order(catalog, rank, task)
+        candidates = [i for i in catalog.tasks.get(task, []) if i in catalog.models]
     skipped: dict[str, str] = {}
     budget = free_mb - reserve_mb
     for model_id in candidates:

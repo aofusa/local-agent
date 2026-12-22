@@ -7,8 +7,8 @@ Each model in config/search_models.json whose GGUF exists is started once on the
 retried on the CPU when the Vulkan start fails) and given one short fixed test per task it is listed for.
 Long autonomous work is not measured on purpose: the graph keeps every model call short (one tool round trip,
 one JSON object). Recorded per model: boot seconds, memory taken (drop of available physical memory), decode
-tokens/s, the -ngl that worked, and pass/fail per task. ``order`` lists, per task, the models that passed in the
-catalog's preference order; chat_graph only picks from those. The file is machine-specific and not committed.
+tokens/s, the -ngl that worked, and pass/fail per task. The preference order stays in the catalog (bonsai_select);
+the models that passed are only printed in that order. The file is machine-specific and not committed.
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ async def main(argv: list[str] | None = None) -> int:
     order = {task: [m for m in catalog.tasks.get(task, []) if (results.get(m) or {}).get("tasks", {}).get(task)]
              for task in TASKS}
     rank = {"generated": datetime.now().isoformat(timespec="seconds"), "llama_server": settings.llama_server,
-            "models": results, "order": order}
+            "models": results}
     settings.rank_path.parent.mkdir(parents=True, exist_ok=True)
     settings.rank_path.write_text(json.dumps(rank, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n{settings.rank_path}")

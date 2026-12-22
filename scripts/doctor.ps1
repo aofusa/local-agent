@@ -186,7 +186,13 @@ Check "probe rank (tools\bonsai\rank.json)" {
     if (-not [IO.Path]::IsPathRooted($rankPath)) { $rankPath = Join-Path (Get-RepoRoot) $rankPath }
     if (-not (Test-Path $rankPath)) { throw "未検証（scripts\probe-bonsai.ps1。無くても既定の順で動きます）" }
     $rank = Read-JsonFile $rankPath
-    ($rank.order.PSObject.Properties | ForEach-Object { "$($_.Name)=$(@($_.Value)[0])" }) -join " "
+    # The order is the catalog's; the rank file only says which models passed (bonsai_select.select_model).
+    $catalog = Read-JsonFile (Join-Path (Get-RepoRoot) "config\search_models.json")
+    ($catalog.tasks.PSObject.Properties | ForEach-Object {
+        $task = $_.Name
+        $first = @($_.Value | Where-Object { $rank.models.$_.tasks.$task })[0]
+        "$task=$first"
+    }) -join " "
 } -Optional
 Check "no orphan llama-server" {
     # The 27B's router (listening on LLM_PORT) and the model processes it starts are not search workers.

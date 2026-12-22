@@ -3,8 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from furry_agent.bonsai_select import (Catalog, Rank, SelectionError, available_models, free_memory_mb, select_model,
-                                       task_order)
+from furry_agent.bonsai_select import Catalog, Rank, SelectionError, available_models, free_memory_mb, select_model
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = Catalog.load(ROOT / "config" / "search_models.json")
@@ -77,14 +76,15 @@ def test_missing_files_and_failed_probe_are_skipped(tmp_path):
     assert sel.skipped["qwen3.5-4b-heretic"] == "検証に通っていません"
 
 
-def test_rank_order_overrides_catalog_order(tmp_path):
+def test_catalog_order_wins_over_an_old_rank_file(tmp_path):
+    """A rank file probed before the catalog changed carries the old order; only pass/fail and sizes count."""
     rank_file = tmp_path / "rank.json"
     rank_file.write_text(json.dumps({"order": {"worker": ["qwen3.5-4b-heretic", "ternary-8b"]},
                                      "models": {m: {"tasks": {"worker": True}} for m in CATALOG.models}}),
                          encoding="utf-8")
     rank = Rank.load(rank_file)
-    assert task_order(CATALOG, rank, "worker")[:3] == ["qwen3.5-4b-heretic", "ternary-8b", "bonsai-2-9b-abliterated"]
-    assert select_model("worker", CATALOG, rank, ALL, 30000, leader_resident=False).model.id == "qwen3.5-4b-heretic"
+    assert select_model("worker", CATALOG, rank, ALL, 30000, leader_resident=False).model.id == \
+        CATALOG.tasks["worker"][0] == "bonsai-2-9b-abliterated"
 
 
 def test_override_is_refused_instead_of_silently_switching():
