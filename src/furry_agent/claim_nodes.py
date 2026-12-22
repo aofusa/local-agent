@@ -1,17 +1,17 @@
 """Claim verification nodes of the chat tab (docs/claim-verification-design.md §5).
 
-    claim_extract  the leader (the critic's Ternary-Bonsai-2.5-27B process, kept alive) lists up to CLAIM_MAX
-                   checkable claims from the question and the evidence cards
-    claim_verify   the same process, second call: every claim against the cards only -> supported / partial /
+    claim_extract  the leader (the selected inference model on the router, or the proxy leader without it) lists up
+                   to CLAIM_MAX checkable claims from the question and the evidence cards
+    claim_verify   the same model, second call: every claim against the cards only -> supported / partial /
                    contradicted / unsupported / opinion; the orchestrator's gate (claim_verify.gate) has the
                    last word
     (synthesize)   chat_graph.synthesize writes from the supported and partial claims only
-    claim_audit    the same process, last call: the final text split into sentences and judged again; then every
+    claim_audit    the same model, last call: the final text split into sentences and judged again; then every
                    llama-server is killed, the LLM router unloaded and the job lock released
     claim_drop     no model: the sentences that lost their support are deleted (never rewritten), the answer
                    is formatted with its sources
 
-The search graph enters at claim_extract after the critic (or after reading in fast mode). A JSON reply that does not parse is repaired once by the same process; a second failure or
+The search graph enters at claim_extract after the critic (or after reading in fast mode). A JSON reply that does not parse is repaired once by the same model; a second failure or
 an optional CLAIM_TIMEOUT_S budget (0 = none; every call has the idle timeout) fails the stage: with CLAIM_VERIFY_FAIL_OPEN=0 (default) the user gets the excerpts and no
 unaudited answer, with 1 the unaudited synthesis prefixed with 「突き合わせ失敗」.
 """
@@ -107,7 +107,7 @@ async def _call(state: ChatState, config: RunnableConfig, search: dict, stage: s
         return None, "timeout"
     started = time.monotonic()
     try:
-        client, label = await _leader_client(config, settings, state, "synthesize")
+        client, label = await _leader_client(config, settings, state)
         claim.setdefault("model", label)
         async with _held(token):
             async with asyncio.timeout(left):

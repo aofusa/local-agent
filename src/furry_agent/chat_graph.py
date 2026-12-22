@@ -5,14 +5,15 @@
     route       only for messages the rules could not place: Qwen3-1.7B-heretic picks CHAT / SEARCH / WRITE /
                 CODE, rewrites a search query and says whether the request is deep (auto mode)
     chat        the Qwen3.8 27B (llama.cpp router) answers directly (think mode: thinking tokens on)
-    plan        fast: 1 intent. think: the goal, 2-5 sub-questions and 1-3 intents. The 27B is unloaded when the
-                readers do not fit next to it, and the Ternary-Bonsai-2.5-27B abliterated (PTQ1_0, PrismML
-                llama-server) becomes the leader for critique and synthesis ("proxy" mode)
+    plan        fast: 1 intent. think: the goal, 2-5 sub-questions and 1-3 intents. The router's LLM is
+                unloaded when the readers do not fit next to it and loaded again once for the final claims and
+                synthesis ("reload" mode; otherwise "resident"). Without the router's LLM the
+                Ternary-Bonsai-2.5-27B abliterated (PrismML llama-server) is the leader ("proxy" mode)
     search      one per intent (Send): plain Python, DuckDuckGo through Tor, no model
-    filter      Bonsai-4B keeps the relevant results; already read URLs are dropped; readers are chosen
-    read        one per reader (Send): a Ternary-Bonsai-8B llama-server opens pages and extracts fact cards
+    filter      a small model (Bonsai 2 4B) keeps the relevant results; already read URLs are dropped; readers are chosen
+    read        one per reader (Send): a Bonsai 2 9B llama-server opens pages and extracts fact cards
     judge       think only: progress text while the critic works
-    critique    think only: the leader scores every sub-question (answered / partial / open), lists
+    critique    think only: the leader (reload mode: Bonsai 2 9B, stopped right after) scores every sub-question (answered / partial / open), lists
                 contradictions and writes the next intents; search_agent.next_round decides another round
                 (up to 4 rounds, 12 pages, SEARCH_WALL_CLOCK_S) or the stop reason
     synthesize  the leader writes one answer from the cards with [n] citations, the open sub-questions, the
@@ -390,6 +391,10 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
                 mode = "reload"
         else:
             mode = "proxy"
+        if mode != "proxy" and token in _leaders:
+            # The router's plan was unusable and the proxy planned instead: the router's LLM leads from here, and
+            # the two large models must not be resident together.
+            await _leaders.pop(token)[0].stop()
         search.update({"intents": intents, "pending": [i["id"] for i in intents], "mode": mode,
                        "leader_remote": bool(remote and mode == "resident"),
                        "roles": {**search["roles"], "planner": planner,
@@ -684,7 +689,7 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
                                                       leader_resident=False)
                 roles["critic"] = selection.model.label
             else:
-                client, label = await _leader_client(config, settings, state, "critique")
+                client, label = await _leader_client(config, settings, state)
                 async with _held(token):
                     reflect = await sa.ask_json(client, critique_messages, sa.Reflect,
                                                 max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
@@ -776,7 +781,7 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
             # Not one claim survived the check: no answer is written from unchecked cards (§4.1).
             answer, label = "出典カードで確かめられた主張がありませんでした。", roles.get("critic") or ""
         else:
-            client, label = await _leader_client(config, settings, state, "synthesize")
+            client, label = await _leader_client(config, settings, state)
             # Thinking tokens and full context on the router's inference model (resident or reload); proxy stays --reasoning off.
             use_router = search.get("mode") in ("resident", "reload")
             user = sa.leader_input(search["question"], cards, refs, search if think else None)

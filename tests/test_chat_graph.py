@@ -652,6 +652,39 @@ async def test_lm_studio_down_plans_with_local_proxy(models_dir):
     assert world.synth == ["bonsai-2.5-27b-abliterated"]
 
 
+async def test_proxy_leader_is_the_synthesis_model_even_when_critique_comes_first(monkeypatch):
+    """The critique order starts with a small model; the proxy process is kept for the answer, so it must not be."""
+    from furry_agent import chat_models
+
+    asked = []
+
+    async def leader(config, settings, token, task):
+        asked.append(task)
+        return None, "proxy"
+
+    monkeypatch.setattr(chat_models, "_leader", leader)
+    await chat_models._leader_client(None, None, {"search": {"mode": "proxy"}, "lock_token": "t"})
+    assert asked == ["synthesize"]
+
+
+async def test_proxy_planner_is_stopped_before_the_router_leads(models_dir):
+    """The router's plan is broken, the proxy plans: it must not stay loaded next to the reloaded LLM."""
+    world = World()
+
+    class BrokenPlan(FakeLlamaRouter):
+        async def chat(self, messages, **kw):
+            reply = await super().chat(messages, **kw)
+            return ChatReply("broken") if "planner of a small web" in _system(messages) else reply
+
+    lm = BrokenPlan(world)
+    free = lambda: 26000 - 13000 * lm.is_loaded - 8400 * len(world.live)  # noqa: E731
+    state, message = await _run("/search topic", world, _settings(models_dir), llm=lm, mode="think", free_memory=free)
+    assert message.additional_kwargs["search_trace"]["mode"] == "reload"
+    assert world.started[0] == "bonsai-2.5-27b-abliterated"
+    assert world.events.index("stop:bonsai-2.5-27b-abliterated") < world.events.index("start:bonsai-4b")
+    assert world.synth == ["llm"] and world.live == set() and job_lock.holder is None
+
+
 async def test_proxy_start_failure_tries_next_candidate(models_dir):
     world = World()
     world.crash = {"bonsai-2.5-27b-abliterated"}

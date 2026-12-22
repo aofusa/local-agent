@@ -85,8 +85,8 @@ async def _run_model(config, settings: ChatSettings, task: str, port: int,
 
 
 async def _leader(config, settings: ChatSettings, token: str, task: str) -> tuple[OpenAICompatClient, str]:
-    """The proxy leader (Ternary-Bonsai-2.5-27B abliterated): started once per run and kept for critique and
-    synthesis, killed by _cleanup."""
+    """The proxy leader (Ternary-Bonsai-2.5-27B abliterated), used when the router's LLM is not: started once per
+    run and kept for critique and synthesis, killed by _cleanup."""
     if token in _leaders and _leaders[token][0].alive:
         server, selection = _leaders[token]
         return server.client(settings.idle_timeout_s), selection.model.label
@@ -110,8 +110,10 @@ async def _leader(config, settings: ChatSettings, token: str, task: str) -> tupl
     raise WorkerError("代理リーダーを起動できません（次点も失敗）: " + " / ".join(errors))
 
 
-async def _leader_client(config, settings: ChatSettings, state: ChatState, task: str):
-    mode = (state.get("search") or {}).get("mode")
-    if mode == "resident" or (mode == "reload" and task != "critique"):
+async def _leader_client(config, settings: ChatSettings, state: ChatState):
+    """The model that critiques (except in reload mode: chat_graph.critique), verifies and writes the answer.
+    resident / reload: the router's LLM (the first call after the readers loads it again). proxy: one process does
+    everything, so it is picked for synthesis; the critique order starts with a small model."""
+    if (state.get("search") or {}).get("mode") in ("resident", "reload"):
         return _llm(config, settings), leader_label(settings)
-    return await _leader(config, settings, state["lock_token"], task)
+    return await _leader(config, settings, state["lock_token"], "synthesize")
