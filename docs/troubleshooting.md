@@ -40,6 +40,8 @@
 | タグの前に思考文が出る / 遅い | ルータのプリセットが `reasoning = off` か確認（`setup-llm.ps1` を再実行してルータを再起動） |
 | `doctor` で「preset matches config/host_models.json」が NG、カタログを変えたのに効かない | ルータのプリセットが古い。`setup-llm` で作り直してルータを再起動 |
 | 参照画像を送っても説明が空 | プリセットの `mmproj` のファイルがあるか確認（`doctor.ps1` の preset と model の行） |
+| cirka やチャットで「HTTP 500」「サーバが起動し直した後も途中で終了しました」 | llama-server が落ちた（多くはメモリ不足）。`doctor` の「preset matches」が NG なら `setup-llm` を再実行してルータを再起動（`cache-ram = 0` が入る）。続くなら他のアプリを閉じる |
+| 動画の途中経過に「ComfyUI が GPU メモリを … GB 持ったままです」 | 自動で起動し直せない ComfyUI（`start-comfyui.ps1` 以外で起動した、または更新前から動いている）。`start-comfyui.ps1` で起動し直す |
 | ルータのログに `ErrorOutOfDeviceMemory` | プリセットに `load-mode = mmap` があるか確認（`setup-llm.ps1` が書く）。ComfyUI の ROCm が GPU メモリを持ったままなら ComfyUI を再起動 |
 | `langgraph dev` が `UnicodeDecodeError: 'cp932'` で落ちる | `start-langgraph.ps1` から起動する（`PYTHONUTF8=1` を設定します） |
 | 動画モデルの一覧で「使えません: ComfyUI にノードがありません: UnetLoaderGGUF …」 | `.\scripts\setup-video-models.ps1`（ComfyUI-GGUF を入れる）を実行して ComfyUI を再起動。furry_ja の動画ノードが無いときも ComfyUI の再起動で読み込まれる |

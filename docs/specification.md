@@ -70,7 +70,7 @@ LAN に出すのは開発用の到達であり、LangSmith へのクラウドデ
 - ノード ID は設計書 §5.1 のまま固定する。LangGraph が書き換えてよいのは、`workflows/maps/wan22.json` のスロット（指示、開始画像、幅・高さ・フレーム数、seed、モデルのファイル、サンプラーの値、shift、prompt_prefix と既定の negative、VAE のタイル、fps、CRF、テキストエンコーダの置き場）と、LoRA の挿入（`distill_loras` に続けて `loras` を、High / Low それぞれのローダの直後へ LoraLoaderModelOnly で）だけである。
 - LoRA の書き方は画像の `loras` と同じ（`"<ファイル>:<強度>"` を書いた順に当て、空なら当てない。ComfyUI に無ければ、そのモデルは理由つきで使えない）。High と Low に分けて書く。LoRA の有無と強度はカタログだけで決め、`.env` では変えない。
 - 出力は開始画像の縦横比を保ち、`VIDEO_MAX_PIXELS`（とモデルの上限）以下の 16 の倍数にする。フレーム数は秒数 × fps を 4k+1 に丸め、`VIDEO_MAX_SECONDS` を上限にする。端末の性能に合わせる値は `.env` の `VIDEO_*` に置く。
-- 画像タブと同じく、`job_lock`（tab `video`）を握って ComfyUI のキューが空くのを待ち、投入したら放す。生成のあいだは、チャットタブと `/coder/turn` が ComfyUI のキューが空くのを待ち、画像タブは投入の前にキューが空くのを待つので、ほかのタブと同時に動かない。投入の前と後（失敗時も）に ComfyUI の `/free` を呼ぶ。待ちは、その prompt の進捗が `AGENT_IDLE_TIMEOUT_S` 届かないときだけ打ち切る。
+- 画像タブと同じく、`job_lock`（tab `video`）を握って ComfyUI のキューが空くのを待ち、投入したら放す。投入の前に、`/free` の後も GPU メモリを持ち続けている ComfyUI は起動し直す（実行中・待ちの prompt があるとき、`start-comfyui.ps1` 以外で起動したときはしない）。生成のあいだは、チャットタブと `/coder/turn` が ComfyUI のキューが空くのを待ち、画像タブは投入の前にキューが空くのを待つので、ほかのタブと同時に動かない。投入の前と後（失敗時も）に ComfyUI の `/free` を呼ぶ。待ちは、その prompt の進捗が `AGENT_IDLE_TIMEOUT_S` 届かないときだけ打ち切る。
 
 ## チャットタブ（会話と Tor 経由検索）
 

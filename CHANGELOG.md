@@ -2,6 +2,11 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- LLM ルータの HTTP 500、再開した検索、動画の時間切れの修正（2026-12-23）:
+  - ルータの全モデル（llama.cpp）を `cache-ram = 0` で動かす。cirka が文脈を詰めた直後に、llama-server が古い状態の退避に使う GPU メモリを確保できずに落ち、「HTTP 500: Internal Server Error」になっていた。**既存の環境では `setup-llm` でプリセットを作り直し、ルータを再起動する**（古いままなら `doctor` が知らせる）。
+  - llama-server が応答の前に落ちたとき、ルータが起動し直して 1 回だけ送り直す。それでも落ちたら理由を返す。
+  - LangGraph の再起動後に再開した検索が、ジョブのロックを取り直してから進む。以前はロックなしで進み、cirka と同時にモデルを載せて片方が失敗していた。
+  - 動画の投入前に、ComfyUI が `/free` の後も 1GB を超える GPU メモリを持っていれば、ComfyUI を起動し直す（`start-comfyui.ps1` で起動したときだけ）。画像の直後の動画で、開始画像の読み取りが時間切れになることがあった。
 - `qwen4-35b-a3b-abliterated` の思考から文字種の制限を外した（2026-12-22）:
   - `src/furry_agent/two_phase.py` を追加し、ルータが思考（制限なし）と出力（CP932 に制限）を分けて生成して 1 つの応答で返す。`config/host_models.json` の `harness.charset_answer_only` で有効にする。思考だけのサンプリング（`think_temp` など）も指定できる。高速モードと他のモデルは変わらない。
   - Mac M4 の比較（10 問 × 3 回）で、正解は同じ 27/30、時間は中央値で約 21% 短縮。

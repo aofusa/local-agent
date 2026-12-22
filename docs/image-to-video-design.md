@@ -193,7 +193,7 @@ ingest → plan → submit → await_prompt → await_video → END
 |---|---|
 | `ingest` | 最後の利用者のメッセージから、指示と画像を取り出す（`media.py`。大きさの上限は画像タブと同じ）。画像が 0 枚なら「画像を 1 枚添付してください」、2 枚以上なら「1 枚だけ添付してください」と返して終える（黙って捨てない） |
 | `plan` | 動画モデルを決める（`configurable.video_model`、無ければ `DEFAULT_VIDEO_MODEL`。未知・使えない id は理由を返して終える）。幅・高さ・フレーム数・seed を決め、要約（モデル、LoRA、大きさ、長さ、seed）を返す |
-| `submit` | `job_lock.acquire("video")`。ComfyUI のキューが空くのを待ち、`/free` を呼ぶ。ノード（ComfyUI-GGUF と furry_ja の新ノード）、モデルと LoRA のファイルを確かめ、開始画像を `/upload/image`。テンプレートのスロットに値を入れ、High / Low の LoRA を挿入して `/prompt` |
+| `submit` | `job_lock.acquire("video")`。ComfyUI のキューが空くのを待ち、`/free` を呼ぶ。その後も 1GB を超える GPU メモリを持っていれば、ComfyUI を起動し直す（`POST /furry_ja/restart`）。ノード（ComfyUI-GGUF と furry_ja の新ノード）、モデルと LoRA のファイルを確かめ、開始画像を `/upload/image`。テンプレートのスロットに値を入れ、High / Low の LoRA を挿入して `/prompt` |
 | `await_prompt` | `split` まで待ち、英語の説明（positive / negative）を途中経過として出す |
 | `await_video` | 完了まで待つ（その prompt の進捗が `AGENT_IDLE_TIMEOUT_S` 届かないときだけ打ち切る）。`save` の mp4 を `/view` で取り、`outputs/video/<uuid>.mp4` に保存し（同名の `.json` に条件を残す）、要約・positive / negative・保存先と一緒に、動画の URL（§6.4）を UI に返す。最後に `/free` |
 
