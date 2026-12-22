@@ -190,7 +190,10 @@ def preset_check(path: Path) -> list[str]:
     from furry_agent.mlx_router import read_preset
 
     catalog, out = load_catalog(), []
-    for section in read_preset(path):
+    sections = list(read_preset(path))
+    if not sections:
+        return ["モデルがひとつもありません"]
+    for section in sections:
         model = catalog.inference.get(section.id)
         if model is None or model.remote:
             out.append(f"[{section.id}] はカタログにありません")

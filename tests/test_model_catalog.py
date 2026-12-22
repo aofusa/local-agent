@@ -196,3 +196,5 @@ def test_preset_check_finds_what_the_catalog_changed(tmp_path):
     assert host_models.preset_check(preset) == [
         f"[{model.id}] temp: 0.1 -> {model.params['temp']}", f"[{model.id}] harness-charset-guard: なし -> cp932",
         f"[{model.id}] harness-old: 1 -> なし"]
+    preset.write_text("version = 1\n", encoding="utf-8")
+    assert host_models.preset_check(preset) == ["モデルがひとつもありません"]
