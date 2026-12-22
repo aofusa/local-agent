@@ -18,6 +18,10 @@
         entries that have an MLX build downloaded get "engine = mlx" and their MLX folder instead
         (scripts/mlx_router.py serves those; the rest stay on llama-server).
         Prints the sections as JSON.
+
+    uv run python scripts/host_models.py preset-check --preset tools/llm/models.ini
+        Compare the preset's sections with the catalog (context, params, harness) and list what is out of date
+        (exit code 1). The preset is only rewritten by the setup, so a catalog change silently has no effect until then.
 """
 
 from __future__ import annotations
@@ -181,6 +185,27 @@ def preset(args) -> list[dict]:
     return [*sections, *({"skipped": s} for s in skipped)]
 
 
+def preset_check(path: Path) -> list[str]:
+    """What the preset's sections have that the catalog no longer says ("[id] key: preset -> catalog")."""
+    from furry_agent.mlx_router import read_preset
+
+    catalog, out = load_catalog(), []
+    for section in read_preset(path):
+        model = catalog.inference.get(section.id)
+        if model is None or model.remote:
+            out.append(f"[{section.id}] はカタログにありません")
+            continue
+        want = {"ctx-size": model.context, **model.params,
+                **{f"harness-{k.replace('_', '-')}": v for k, v in model.harness.items()}}
+        want = {k: _value(v) for k, v in want.items()}
+        stale = {k for k in section.settings if k.startswith("harness-")} - set(want)
+        for key in [*want, *sorted(stale)]:
+            have = section.settings.get(key)
+            if have != want.get(key):
+                out.append(f"[{section.id}] {key}: {have if have is not None else 'なし'} -> {want.get(key, 'なし')}")
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -196,7 +221,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--qwen-mmproj", default="")
     p.add_argument("--models-dir", default="")
     p.add_argument("--sleep-idle", type=int, default=None)
+    c = sub.add_parser("preset-check")
+    c.add_argument("--preset", required=True)
     args = parser.parse_args(argv)
+    if args.command == "preset-check":
+        stale = preset_check(Path(args.preset))
+        if stale:
+            sys.stdout.write("\n".join(stale) + "\n")
+            raise SystemExit(1)
+        return
     if args.command == "wanted":
         ids = {x.strip() for x in args.ids.split(",") if x.strip()} or None
         result = wanted(ids)

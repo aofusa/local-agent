@@ -63,6 +63,13 @@ Check "preset (LLM_PRESET)" {
     }
     $preset
 }
+Check "preset matches config\host_models.json" {
+    $preset = Get-DotEnvValue "LLM_PRESET" (Join-Path (Get-RepoRoot) "tools\llm\models.ini")
+    Push-Location (Get-RepoRoot)
+    try { $stale = @(Invoke-Native uv run --quiet python scripts\host_models.py preset-check --preset $preset) } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "古い設定です。scripts\setup-llm.ps1 で作り直してルータを再起動してください: $($stale -join ' / ')" }
+    "ok"
+}
 Check "router is loopback only" { Assert-LoopbackOnly $LLMPort }
 Check "model $modelKey" {
     $models = @((Get-Json "http://127.0.0.1:$LLMPort/models").data)

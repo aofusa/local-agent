@@ -1,5 +1,6 @@
 import copy
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -175,3 +176,21 @@ def test_every_image_family_has_its_map():
     assert {m.family for m in catalog.image.values()} <= set(MAPS)
     for model in catalog.image.values():
         assert MAPS[model.family]["prompt_style"] == model.prompt_style
+
+
+def test_preset_check_finds_what_the_catalog_changed(tmp_path):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import host_models
+
+    model = mc.load_catalog().inference["qwen4-35b-a3b-abliterated"]
+    lines = ["version = 1", f"[{model.id}]", f"ctx-size = {model.context}"]
+    lines += [f"{k} = {host_models._value(v)}" for k, v in model.params.items()]
+    lines += [f"harness-{k.replace('_', '-')} = {host_models._value(v)}" for k, v in model.harness.items()]
+    preset = tmp_path / "models.ini"
+    preset.write_text("\n".join(lines), encoding="utf-8")
+    assert host_models.preset_check(preset) == []
+    preset.write_text("\n".join([*(x for x in lines if not x.startswith("harness-charset-guard")),
+                                 "harness-old = 1"]).replace(f"temp = {model.params['temp']}", "temp = 0.1", 1), encoding="utf-8")
+    assert host_models.preset_check(preset) == [
+        f"[{model.id}] temp: 0.1 -> {model.params['temp']}", f"[{model.id}] harness-charset-guard: なし -> cp932",
+        f"[{model.id}] harness-old: 1 -> なし"]

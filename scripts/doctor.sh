@@ -12,6 +12,7 @@ check() {
 step "ツール"
 check "llama-server (LLM_SERVER)" bash -c '"$0" --version 2>&1 | grep -m1 version' "$(env_get LLM_SERVER)"
 check "preset (LLM_PRESET)" bash -c 'grep -c "^\[" "$0" | sed "s/$/ sections/"' "$(env_get LLM_PRESET)"
+check "preset matches config/host_models.json（NG なら scripts/setup-llm.sh で作り直す）" bash -c 'cd "$1" && uv run --quiet python scripts/host_models.py preset-check --preset "$0" | paste -sd / - ; exit "${PIPESTATUS[0]}"' "$(env_get LLM_PRESET)" "$REPO_ROOT"
 check "ComfyUI python" test -x "$(env_get COMFYUI_PYTHON)"
 check "Tor (TOR_EXE)" test -x "$(env_get TOR_EXE)"
 # Optional: only the chat tab's code execution needs it.
