@@ -20,7 +20,7 @@
         Prints the sections as JSON.
 
     uv run python scripts/host_models.py preset-check --preset tools/llm/models.ini
-        Compare the preset's sections with the catalog (context, params, harness) and list what is out of date
+        Compare the preset's sections with the catalog (context, params, harness) and COMMON, and list what is out of date
         (exit code 1). The preset is only rewritten by the setup, so a catalog change silently has no effect until then.
 """
 
@@ -51,6 +51,11 @@ COMMON = {
     "jinja": True,
     "reasoning-format": "deepseek",
     "reasoning": "off",
+    # No prompt cache in RAM (llama-server's default is 8 GiB). Saving a slot copies its state through one staging
+    # buffer of the same size (0.6 GB for a 22k-token agent turn): on the Radeon 890M that allocation failed inside a
+    # destructor and took the server down (HTTP 500 in cirka), and it is never given back when it succeeds. The slot's
+    # own KV cache, which continues a conversation, is not affected.
+    "cache-ram": 0,
 }
 
 
@@ -198,7 +203,7 @@ def preset_check(path: Path) -> list[str]:
         if model is None or model.remote:
             out.append(f"[{section.id}] はカタログにありません")
             continue
-        want = {"ctx-size": model.context, **model.params,
+        want = {"ctx-size": model.context, **({} if section.engine == "mlx" else COMMON), **model.params,
                 **{f"harness-{k.replace('_', '-')}": v for k, v in model.harness.items()}}
         want = {k: _value(v) for k, v in want.items()}
         stale = {k for k in section.settings if k.startswith("harness-")} - set(want)

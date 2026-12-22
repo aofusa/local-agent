@@ -64,7 +64,7 @@ def ask(tmp_path, monkeypatch):
         real = httpx.AsyncClient
         monkeypatch.setattr(mr, "httpx", SimpleNamespace(
             AsyncClient=lambda **kw: real(transport=httpx.MockTransport(handler)), Timeout=httpx.Timeout,
-            Response=httpx.Response, HTTPError=httpx.HTTPError))
+            Response=httpx.Response, HTTPError=httpx.HTTPError, TransportError=httpx.TransportError))
         async with real(transport=httpx.ASGITransport(mr.make_app(router)), base_url="http://r") as client:
             response = await client.post("/v1/chat/completions", json=body)
         assert router.active_requests == 0 and not queue

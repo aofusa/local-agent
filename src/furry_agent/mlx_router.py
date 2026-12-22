@@ -46,6 +46,7 @@ from furry_agent.model_harness import apply_harness
 
 log = logging.getLogger("furry_agent.mlx_router")
 HOST = "127.0.0.1"
+CRASH_WAIT_S = 5.0  # how long a child whose connection broke may take to exit before it counts as alive
 CHILD_BASE_PORT = 18300
 # llama-server keys that the MLX server takes under another name (the rest of the section is not passed to MLX).
 MLX_SAMPLING = {"temp": "temperature", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p",
@@ -244,6 +245,14 @@ class Router:
         log.info("loading %s (%s) pid=%s port=%s", section.id, section.engine, process.pid, port)
         return Child(section, process, port, api_key)
 
+    async def crashed(self, child: Child) -> int | None:
+        """The exit code of a child whose connection broke, or None when it is still running. The process may take a
+        moment to go after its sockets closed; ``ensure`` would otherwise hand the dying child out again."""
+        deadline = time.monotonic() + CRASH_WAIT_S
+        while (code := child.process.poll()) is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        return code
+
     async def _wait_ready(self, child: Child) -> None:
         deadline = time.monotonic() + self.load_timeout_s
         path = "/health" if child.section.engine != "mlx" else "/v1/models"
@@ -348,13 +357,36 @@ def make_app(router: Router) -> Starlette:
             body = two_phase.thinking_body(child.section.settings, guarded, original)
         client = httpx.AsyncClient(timeout=httpx.Timeout(10, read=None), trust_env=False)
 
-        async def send(payload: dict) -> httpx.Response:
+        async def post(payload: dict) -> httpx.Response:
             return await client.send(client.build_request("POST", child.url + path, json=payload,
                                                           headers=router._headers(child)), stream=True)
 
+        async def send(payload: dict) -> httpx.Response:
+            """One retry on a fresh server when the child died before it answered (nothing was sent to the client)."""
+            nonlocal child
+            try:
+                return await post(payload)
+            except httpx.TransportError as exc:
+                code = await router.crashed(child)
+                if code is None:
+                    raise RuntimeError(f"{model} のサーバとの接続が切れました（{exc!r}）") from exc
+                log.error("%s died while handling a request (exit code %s, %s); restarting it once", model, code,
+                          type(exc).__name__)
+            child = await router.ensure(model)
+            try:
+                return await post(payload)
+            except httpx.TransportError as exc:
+                raise RuntimeError(f"{model} のサーバが起動し直した後も途中で終了しました"
+                                   f"（多くはメモリ不足。logs/llm-router-{model}.log）") from exc
+
         try:
             upstream = await send(body)
-        except Exception:
+        except RuntimeError as exc:
+            await client.aclose()
+            router.active_requests -= 1
+            log.error("%s", exc)
+            return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
+        except BaseException:
             await client.aclose()
             router.active_requests -= 1
             raise
@@ -364,7 +396,7 @@ def make_app(router: Router) -> Starlette:
                 if guarded is not None and upstream.status_code == 200:
                     data = json.dumps(await two_phase.merged_reply(json.loads(data), guarded, send),
                                       ensure_ascii=False).encode("utf-8")
-            except two_phase.PhaseError as exc:
+            except RuntimeError as exc:  # PhaseError, or the child died twice in the second phase
                 log.warning("%s: %s", child.section.id, exc)
                 return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
             finally:

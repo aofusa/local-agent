@@ -248,3 +248,60 @@ async def test_idle_sleeper_does_not_stop_active_request(sections):
     router.active_requests = 0
     await router.stop()
     assert router.child is None and not proc.alive
+
+
+class DyingChild:
+    """Children that drop the connection for the first ``crashes`` requests; ``exits`` = the process goes with it."""
+
+    def __init__(self, sections, monkeypatch, crashes, exits=True):
+        self.router = mr.Router(sections, llama_server="llama-server", mlx_python="py", logs_dir=None)
+        self.spawned, self.crashes = [], crashes
+
+        def spawn(section):
+            self.spawned.append(FakeProcess())
+            return mr.Child(section, self.spawned[-1], 1, "")
+
+        async def ready(child):
+            child.ready = True
+
+        def handler(request):
+            if self.crashes:
+                self.crashes -= 1
+                self.spawned[-1].alive = not exits
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        real = httpx.AsyncClient
+        monkeypatch.setattr(self.router, "_spawn", spawn)
+        monkeypatch.setattr(self.router, "_wait_ready", ready)
+        monkeypatch.setattr(mr, "CRASH_WAIT_S", 0.2)
+        monkeypatch.setattr(mr.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+        self.client = real(transport=httpx.ASGITransport(app=mr.make_app(self.router)), base_url="http://r")
+
+    async def ask(self):
+        async with self.client as client:
+            r = await client.post("/v1/chat/completions", json={
+                "model": "bonsai-2.5-27b-abliterated", "messages": [{"role": "user", "content": "hi"}]})
+        assert self.router.active_requests == 0
+        return r
+
+
+async def test_a_child_that_dies_is_restarted_and_asked_once_more(sections, monkeypatch):
+    dying = DyingChild(sections, monkeypatch, crashes=1)
+    r = await dying.ask()
+    assert r.status_code == 200 and r.json()["choices"][0]["message"]["content"] == "ok"
+    assert len(dying.spawned) == 2
+
+
+async def test_a_child_that_dies_twice_is_reported(sections, monkeypatch):
+    dying = DyingChild(sections, monkeypatch, crashes=5)
+    r = await dying.ask()
+    assert r.status_code == 500 and "メモリ不足" in r.json()["error"]["message"]
+    assert len(dying.spawned) == 2  # no endless restarts
+
+
+async def test_a_broken_connection_to_a_living_child_is_not_a_restart(sections, monkeypatch):
+    dying = DyingChild(sections, monkeypatch, crashes=1, exits=False)
+    r = await dying.ask()
+    assert r.status_code == 500 and "接続が切れました" in r.json()["error"]["message"]
+    assert len(dying.spawned) == 1
