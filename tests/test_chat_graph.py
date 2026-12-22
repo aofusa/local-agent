@@ -581,9 +581,17 @@ async def test_think_stops_at_the_page_limit(models_dir):
 
 
 async def test_think_stops_on_the_wall_clock(models_dir):
+    import asyncio
+
+    class SlowSearch(FakeSearchClient):
+        async def search(self, *args, **kw):
+            await asyncio.sleep(0.1)  # the elapsed time is rounded to 0.1 s: a fast machine would report 0.0
+            return await super().search(*args, **kw)
+
     world = World()
     world.reflect = _open_q2_until(99)
-    state, message = await _run("/search topic", world, _settings(models_dir, search_wall_clock_s=0.001), mode="think")
+    state, message = await _run("/search topic", world, _settings(models_dir, search_wall_clock_s=0.001), mode="think",
+                                search_factory=lambda tag: SlowSearch(world))
     assert world.critiques == 1 and message.additional_kwargs["search_trace"]["stop_reason"] == "budget"
 
 
