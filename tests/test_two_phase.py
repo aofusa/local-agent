@@ -127,6 +127,25 @@ async def test_tools_stay_in_both_prompts_and_calls_are_guarded(ask):
     assert raw["choices"][0]["finish_reason"] == "tool_calls"
 
 
+@pytest.mark.parametrize("stream", [True, False])
+async def test_a_tool_call_without_any_thought_is_kept(ask, stream):
+    """The chat template drops an assistant message with nothing in it, and the model then ends the reply (seen with
+    cirka on 2026-12-22): empty thoughts go back as a line break, which the client never sees."""
+    call = {"index": 0, "id": "c", "function": {"name": "write_file", "arguments": "{}"}}
+    if stream:
+        replies = (sse(delta(role="assistant", content=None), delta("stop"), usage(50, 1)),
+                   sse(delta(tool_calls=[call]), delta("tool_calls"), usage(52, 5)))
+    else:
+        replies = ({"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]},
+                   {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [call]},
+                                 "finish_reason": "tool_calls"}]})
+    r, (_, second) = await ask(
+        {"messages": ASK, "tools": TOOLS, "stream": stream, "chat_template_kwargs": THINK}, *replies)
+    assert second["messages"][-1] == {"role": "assistant", "reasoning_content": "\n", "content": ""}
+    message = parsed(r)[0] if stream else r.json()["choices"][0]["message"]
+    assert message["tool_calls"][0]["function"]["name"] == "write_file" and not message.get("reasoning_content")
+
+
 async def test_json_schema_and_images(ask):
     image = [{"role": "user", "content": [{"type": "text", "text": "何"}, {"type": "image_url", "image_url": {"url": "data:"}}]}]
     _, (first, second) = await ask(

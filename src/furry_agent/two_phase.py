@@ -73,7 +73,9 @@ def output_body(guarded: dict[str, Any], thoughts: str, spent: int) -> dict[str,
             if limit - spent <= 0:
                 return None
             out[key] = limit - spent
-    out["messages"] = [*guarded["messages"], {"role": "assistant", "reasoning_content": thoughts, "content": ""}]
+    # No thoughts at all (an agent often calls its next tool at once): the chat template drops an assistant message
+    # that is empty throughout, and the model would then end the reply without any output.
+    out["messages"] = [*guarded["messages"], {"role": "assistant", "reasoning_content": thoughts or "\n", "content": ""}]
     out["continue_final_message"] = "content"
     out["add_generation_prompt"] = False
     if out.get("stream"):
