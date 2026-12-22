@@ -62,6 +62,7 @@
         "charset_guard": "cp932",
         "charset_bias": -20.0,
         "charset_scope": "all",
+        "charset_answer_only": true,
         "prefer_preset_temp": true,
         "structured_temp": 0.3,
         "think_effort": "low"

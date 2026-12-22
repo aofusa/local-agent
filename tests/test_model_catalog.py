@@ -36,6 +36,8 @@ def test_shipped_catalog_lists_the_requested_models():
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
     assert catalog.inference["qwen4-35b-a3b-abliterated"].params.get("lazy-mode") == "on"
+    # thinking is not guarded; only this model asks for it
+    assert [i for i, m in catalog.inference.items() if (m.harness or {}).get("charset_answer_only")] == ["qwen4-35b-a3b-abliterated"]
     assert "spec-type" not in catalog.inference["muse-glimmer-1.5-30b-uncensored"].params
     files = {m.ckpt for m in catalog.image.values()}
     assert files == {
