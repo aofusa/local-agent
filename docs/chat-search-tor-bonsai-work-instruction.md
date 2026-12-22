@@ -46,7 +46,7 @@ agent-chat-ui（画像 / チャットのタブ）
 | 同（ルータ / フィルタ） | `127.0.0.1:18188〜18189` | 1 回の判定ごとに起動して kill |
 | 同（代理リーダー） | `127.0.0.1:18190` | 最初の critique で起動し、synthesize の後に kill |
 
-モデルと役割の対応は `config/search_models.json` の `tasks` が持つ。実機で検証した結果（`tools/bonsai/rank.json`）が、その順位を上書きする。
+モデルと役割の対応は `config/search_models.json` の `tasks` が持つ。実機で検証した結果（`tools/bonsai/rank.json`）は合否と実測値だけに使い、順位は変えない（2026-12 から。それまでは順位も上書きしていた）。
 
 | タスク | 既定の順 |
 | --- | --- |

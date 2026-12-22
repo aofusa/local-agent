@@ -8,6 +8,10 @@
 
 ## 実装時に決めたもの
 
+- 検索の主張の突き合わせと統合を、選択中の推論モデルに統一（2026-12-22、利用者の指定。`feat/search-llm-leader`）: 代理リーダーは、遅い Qwen3.8 27B を載せ直さないための v0.4.0 の設計だった。計画のあと unload した推論モデルを、全ラウンドの検索が終わってから 1 回だけ載せ直す（`reload` モード）。検索は遅くなるが、利用者は選んだモデルの品質を優先した。
+  - 思考モードの途中の批評は、ラウンドごとの載せ直しを避けるため `bonsai-2-9b-abliterated` が行う。27B との比較（`docs/models.md`）で追加検索の要否は同じ 12/12、約 4.9 倍速く、メモリは 1/3。9B が無い端末（Mac の最小構成）では 27B が行う。
+  - モデルの順位は `config/search_models.json` だけで決める。`rank.json` の `order` は probe を実行した時点のカタログの写しなのに優先されていて、批評の順位を変えたあとも実機では 27B が動いた。`rank.json` は合否・メモリ・`-ngl` だけに使う。
+  - 代理リーダー（`proxy`）は批評で起動したプロセスを統合まで使うので、統合の順位で選ぶ。ルータの計画が壊れて代理リーダーが計画したときは、推論モデルを載せ直す前に止める（大きなモデルを同時に載せない）。
 - モデル別推論ハーネス（`src/furry_agent/model_harness.py`）と Qwen4 / Muse Glimmer 最適化（`feat/qwen4-optimize`）: 既存ハーネスの Qwen3.8 前提（低温度上書き・`enable_thinking` 2 値固定・文字種無制御）が Qwen4 や Muse Glimmer の精度を損ねていたため、`config/host_models.json` のオプショナルな `harness` ブロックを `scripts/host_models.py` が `harness-*` として `models.ini` へ書き出し、`furry_agent.mlx_router` が `llama-server` 引数から除外したうえでリクエスト変換する完全分離設計とした（未指定モデルは 100% 従来挙動）。`qwen4-35b-a3b-abliterated` には GGUF 語彙ベース CP932 `logit_bias=-20.0`（多言語/絵文字明示時自動解除、不完全 UTF-8 断片保護）、最適サンプリング（`temp=0.7/top-p=0.85/top-k=20/min-p=0.05/presence-penalty=0.5/repeat-penalty=1.0`）、`think_effort=low`、ComfyUI 共存向け `--fit on --fit-target 4096` を適用し、`muse-glimmer-1.5-30b-uncensored` には公式 `temp=1.0` 尊重と `fast=low`/`think=medium` 切替を適用した。既定メインモデルは引き続き `muse-glimmer-1.5-30b-uncensored` とし、`qwen4-35b-a3b-abliterated` を `bonsai-2.5` / `qwen3.8` より上位のバランス推奨とする。
 - `cirka` の自律完遂信頼性と `/coder/turn` のプリセット尊重・ループ回復（`feat/cirka-agent-reliability`）:
   - 多タスク横断ベンチマーク（`feat/cirka-cross-task-bench`、8 タスク横断＋3 回反復＋クロスモデル検証）で判明した 5 件の不具合を追加修正した:

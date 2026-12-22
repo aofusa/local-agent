@@ -93,7 +93,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 .\scripts\setup-comfyui-refs.ps1    # 参照画像用のノードとモデル
 .\scripts\setup-tor.ps1             # Tor Expert Bundle（SHA-256 確認）を tools\tor へ。TOR_EXE を .env へ
 .\scripts\setup-search-models.ps1   # 検索モデル 8 つ（約 20GB、再開可、SHA-256 照合）を tools\models へ（-Verify で取得済みも再照合）
-.\scripts\probe-bonsai.ps1          # 各モデルを 1 回ずつ起動して検証し、tools\bonsai\rank.json に順位を書く
+.\scripts\probe-bonsai.ps1          # 各モデルを 1 回ずつ起動して検証し、tools\bonsai\rank.json に合否と実測値を書く
 .\scripts\open-firewall.ps1         # ファイアウォール（管理者）
 ```
 

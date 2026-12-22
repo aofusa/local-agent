@@ -93,13 +93,13 @@
 
 ## 検索モデル（チャットタブ）
 
-利用者が示した 8 つの候補を `scripts/probe-bonsai.ps1` でタスクごとに検証し、合否・メモリ・速度から役割と順位を決めた（v0.4.0、v0.5.0 のルータ形式で再検証）。27B と reader は同時に載らないため、計画だけ 27B が行い、そのあと unload して小さなモデルと代理リーダーに渡す（利用者の指定）。
+利用者が示した 8 つの候補を `scripts/probe-bonsai.ps1` でタスクごとに検証し、合否・メモリ・速度から役割と順位を決めた（v0.4.0、v0.5.0 のルータ形式で再検証）。推論モデルと reader は同時に載らないため、推論モデルは計画のあと unload し、検索のあと載せ直して主張の突き合わせと統合を行う（2026-12、利用者の指定。それまでは代理リーダーが統合していた）。順位は `config/search_models.json` だけで決め、probe の結果は合否と実測値に使う。
 
 | モデル | 採否 | 役割 | 理由（この端末の実測） |
 |---|---|---|---|
-| Qwen3.8 27B abliterated | 計画だけ採用 | 検索意図に分ける | 指定どおり最初の処理だけ担当。ロード中は空きメモリが 0.1〜0.8GB まで減り reader が載らないため、計画のあと unload する（ロード約 2 分） |
-| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 批評・統合（代理リーダー） | context 32768 で 8.4GB（8192 時は 6.8GB）。計画・批評・統合の検証に合格（起動 8.5 秒、10.9 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
-| Ternary-Bonsai-2-9B abliterated（PTQ1_0 + AtomicChat LoRA） | **採用（第1優先、2026-12）** | reader（最大 3 体）・27B 不在時の代理予備 | Qwen3.5-9B 世代の公式ベース（2.00 GB）に AtomicChat Rank-1 Uncensored LoRA（3.2 MB、Apache-2.0、`--lora`、拒否 100%→0%）を適用。context 8192 で **2,780 MB**（旧 Ternary-8B より -849 MB）、**35.3 tok/s**、3 回反復 12/12 合格。Ally X で 3 体並列時のメモリ余裕が最も高い |
+| 選択中の推論モデル | 採用 | 計画、主張の突き合わせ、統合 | ロード中は空きメモリが 1GB 前後まで減り reader が載らないため、計画のあと unload し、検索のあと 1 回だけ載せ直す |
+| Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 採用 | 代理リーダー（ルータにつながらないとき）、批評の予備 | context 32768 で 8.4GB（8192 時は 6.8GB）。計画・批評・統合の検証に合格（起動 8.5 秒、10.9 tok/s）。拒否が少なく、出典の批評で止まりにくい。Bonsai 2 から更新（v0.14.1） |
+| Ternary-Bonsai-2-9B abliterated（PTQ1_0 + AtomicChat LoRA） | **採用（第1優先、2026-12）** | reader（最大 3 体）・批評・27B 不在時の代理予備 | Qwen3.5-9B 世代の公式ベース（2.00 GB）に AtomicChat Rank-1 Uncensored LoRA（3.2 MB、Apache-2.0、`--lora`、拒否 100%→0%）を適用。context 8192 で **2,780 MB**（旧 Ternary-8B より -849 MB）、**35.3 tok/s**、3 回反復 12/12 合格。Ally X で 3 体並列時のメモリ余裕が最も高い |
 | Ternary-Bonsai-2-9B abliterated（PQ2_0 + AtomicChat LoRA） | **採用（第2優先、2026-12）** | reader の 2 番手（prefill 重視） | 重みは PTQ1_0 と同一（2.42 GB + 3.2 MB LoRA）。context 8192 で **3,156 MB**（+376 MB）、短文 Decode 30.9 tok/s だが prefill を含む 4 タスク合計は 18.8s（PTQ1_0 は 22.5s）。3 回反復 12/12 合格 |
 | Ternary-Bonsai-2-4B abliterated（PTQ1_0 + AtomicChat LoRA） | **採用（第1優先、2026-12）** | ルータ・フィルタ・reader 第3候補 | Qwen3.5-4B 世代の公式ベース（0.95 GB）＋ AtomicChat LoRA（2.4 MB、Apache-2.0、拒否 99%→0%、MMLU 68.7→69.0 で劣化ゼロ）。context 8192 で **1,744 MB**、**47.8 tok/s**、route 8/8 正解・3 回反復 9/9 合格。旧 `qwen3-1.7b-heretic` / `bonsai-4b` より軽く高性能 |
 | Ternary-Bonsai-2-2B abliterated（PTQ1_0 + AtomicChat LoRA） | **予備（第2優先、2026-12）** | ルータ・フィルタの超軽量 2 番手 | Qwen3.5-2B 世代（0.43 GB）＋ AtomicChat LoRA（1.2 MB、拒否 87.5%→0%）。context 8192 で **942 MB**、**99.8 tok/s**、route 8/8・3 回反復 6/6 合格。ただしベース MMLU が 31.7→34.3 と 4B（69.0）より低いため 4B の次点に配置 |
