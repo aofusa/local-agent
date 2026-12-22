@@ -20,4 +20,12 @@ Set-Location $layout.MainDir
 # would fail to import when the output is redirected.
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
-& $layout.Python @arguments
+# The video tab asks ComfyUI to end with this code (comfyui_nodes\furry_ja\restart.py) when the ROCm runtime still holds
+# GPU memory after an image: only a new process gives it back. Any other exit ends this script as before.
+$restartCode = 75
+$env:FURRY_JA_RESTART_CODE = "$restartCode"
+do {
+    & $layout.Python @arguments
+    $again = $LASTEXITCODE -eq $restartCode
+    if ($again) { Write-Host "ComfyUI: GPU メモリを返すために起動し直します" }
+} while ($again)

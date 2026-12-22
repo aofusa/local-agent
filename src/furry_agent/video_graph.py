@@ -8,7 +8,7 @@ umT5, the high-noise and the low-noise expert one at a time with release nodes i
                   the catalog entry named by configurable.video_model, else DEFAULT_VIDEO_MODEL (config/host_models.json)
     plan          size (the image's aspect ratio within VIDEO_MAX_PIXELS), length (configurable.video_seconds, else
                   VIDEO_SECONDS, at most VIDEO_MAX_SECONDS), seed, and a summary
-    submit        job lock, ComfyUI /free, nodes / files / LoRAs checked, start image uploaded, template filled, /prompt
+    submit        job lock, ComfyUI /free (and a new ComfyUI process when the GPU runtime kept memory), nodes / files / LoRAs checked, start image uploaded, template filled, /prompt
     await_prompt  until `split` has run: the motion prompt
     await_video   until SaveVideo has run: the loaders' router checks and the release reports verified, the mp4 copied
                   to outputs/video/<uuid>.mp4 and returned as a /media/video URL
@@ -63,6 +63,7 @@ log = logging.getLogger("furry_agent")
 
 TEMPLATE_ID = "i2v"
 LOADER_NODES = ("te", "unet_high", "unet_low")
+RESIDUE_GB = 1.0  # held after /free: 0.3 GB in a fresh ComfyUI, 2.4 GB after one SDXL image (Radeon 890M)
 RELEASE_NODES = ("release_te", "release_high", "release_low")
 _REFETCH = re.compile(r"再取得\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 # sha256 -> ComfyUI input filename, so the same start image is uploaded once.
@@ -136,6 +137,22 @@ async def _release(client: ComfyClient) -> None:
         await client.free()
     except Exception as exc:  # pragma: no cover - best effort
         log.warning("ComfyUI /free failed: %s", exc)
+
+
+async def _return_gpu_memory(client: ComfyClient) -> str:
+    """A ComfyUI that made an image keeps ~2 GB in its GPU runtime whatever ``/free`` does; the 27-30B LLM that reads
+    the start image next then pages (measured: 13 -> 6.6 tokens/s) and can run into the timeouts. Replace the process
+    when that is the case. Returns a line for the progress message."""
+    held = await client.held_gpu_gb()
+    if held < RESIDUE_GB:
+        return ""
+    if await client.restart():
+        log.info("ComfyUI restarted before the video: %.2f GB was still held, now %.2f GB", held,
+                 await client.held_gpu_gb())
+        return "ComfyUI が持ち続けていた GPU メモリを返すため、ComfyUI を起動し直しました。\n\n"
+    log.warning("ComfyUI still holds %.2f GB of GPU memory and cannot be restarted from here", held)
+    return (f"⚠️ ComfyUI が GPU メモリを {held:.1f} GB 持ったままです。遅い・時間切れになるときは、"
+            "start-comfyui で ComfyUI を起動し直してください。\n\n")
 
 
 async def _cancel(client: ComfyClient, prompt_id: str) -> None:
@@ -278,6 +295,8 @@ async def submit(state: State, config: RunnableConfig) -> dict:
             await client.wait_queue_idle()
             await client.free()
             await asyncio.sleep(2.0)
+            stage = "メモリの解放"
+            memory_note = await _return_gpu_memory(client)
             stage = "ノード"
             family_map = await asyncio.to_thread(load_map, job["family"], settings.workflows_dir)
             known = await client.node_types()
@@ -327,7 +346,7 @@ async def submit(state: State, config: RunnableConfig) -> dict:
     return {
         "job": {**job, "prompt_id": prompt_id, "client_id": client_id, "loras": applied},
         "messages": [_progress(state, (
-            f"ComfyUI に投入しました（prompt_id {prompt_id}）。\n\n{job['summary']}\n\n"
+            f"{memory_note}ComfyUI に投入しました（prompt_id {prompt_id}）。\n\n{job['summary']}\n\n"
             "LLM（llama.cpp）が開始画像を見て、動きの説明を書いています。モデルのロードを含め数分かかります…"
         ))],
     }

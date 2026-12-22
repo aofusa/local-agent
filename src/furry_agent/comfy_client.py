@@ -74,6 +74,33 @@ class ComfyClient:
             r.raise_for_status()
             return r.json()
 
+    async def held_gpu_gb(self) -> float:
+        """GPU memory (GiB) in use on ComfyUI's device. After ``free`` this is what the runtime itself keeps."""
+        devices = (await self.system_stats()).get("devices") or [{}]
+        if devices[0].get("type") in (None, "cpu", "mps"):
+            return 0.0
+        return max(0, devices[0].get("vram_total", 0) - devices[0].get("vram_free", 0)) / 1024 ** 3
+
+    async def restart(self, timeout_s: float = 180.0, poll_s: float = 1.0) -> bool:
+        """Have an idle ComfyUI replaced by a new process (comfyui_nodes/furry_ja/restart.py). False when this
+        ComfyUI cannot be restarted; raises when it went away and did not come back."""
+        async with self._http(10) as http:
+            r = await http.post("/furry_ja/restart")
+            if r.status_code != 202:
+                log.warning("ComfyUI refuses to restart (%s): %s", r.status_code, r.text[:200])
+                return False
+            old = r.json().get("pid")
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline:
+                await asyncio.sleep(poll_s)
+                try:
+                    r = await http.get("/furry_ja/restart")
+                    if r.status_code == 200 and r.json().get("pid") != old:
+                        return True
+                except httpx.HTTPError:  # not listening yet
+                    continue
+        raise ComfyError(f"ComfyUI が {timeout_s:.0f} 秒以内に起動し直しませんでした。scripts の start-comfyui で起動してください")
+
     async def object_info(self, max_age_s: float = 300.0) -> dict:
         """Full /object_info, cached per base URL (it is large and rarely changes)."""
         cached = _OBJECT_INFO_CACHE.get(self.base_url)

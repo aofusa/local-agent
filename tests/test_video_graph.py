@@ -48,6 +48,7 @@ class FakeComfy:
         self.nodes, self.experts, self.lora_files = set(nodes), list(experts), list(loras)
         self.gate_ok, self.kept, self.split_mode = gate_ok, kept or {}, split_mode
         self.submitted, self.uploads, self.freed, self.interrupted = [], [], 0, []
+        self.held, self.can_restart, self.restarts = [0.3], True, 0
         self.video = b"\x00\x00\x00\x18ftypmp42 fake video"
 
     async def wait_queue_idle(self, timeout_s=None):
@@ -55,6 +56,13 @@ class FakeComfy:
 
     async def free(self):
         self.freed += 1
+
+    async def held_gpu_gb(self):
+        return self.held.pop(0) if len(self.held) > 1 else self.held[0]
+
+    async def restart(self):
+        self.restarts += self.can_restart
+        return self.can_restart
 
     async def node_types(self):
         return set(self.nodes)
@@ -252,3 +260,29 @@ async def test_refetch(settings):
     state = await _run(f"再取得 {PROMPT_ID}", fake, settings)
     video = [b for b in _last(state).content if b.get("type") == "video"][0]
     assert video["url"].startswith("/media/video/") and fake.submitted == []
+
+
+async def _submit_texts(fake, settings):
+    config = {"configurable": {"comfy_client": fake, "settings": settings, "video_settings": VideoSettings()}}
+    texts = []
+    async for update in video_graph.graph.astream({"messages": [HumanMessage(content=[_block(_png())])]}, config,
+                                                  stream_mode="updates"):
+        texts += [_text(m) for node in update.values() for m in (node or {}).get("messages", [])]
+    return "\n".join(texts)
+
+
+async def test_comfyui_that_keeps_gpu_memory_is_restarted_before_the_video(settings):
+    fake = FakeComfy()
+    text = await _submit_texts(fake, settings)
+    assert fake.restarts == 0 and "起動し直" not in text  # a fresh ComfyUI is left alone
+    fake = FakeComfy()
+    fake.held = [2.4, 0.3]
+    text = await _submit_texts(fake, settings)
+    assert fake.restarts == 1 and "ComfyUI を起動し直しました" in text and fake.submitted
+
+
+async def test_comfyui_that_cannot_be_restarted_still_makes_the_video(settings):
+    fake = FakeComfy()
+    fake.held, fake.can_restart = [2.4], False
+    text = await _submit_texts(fake, settings)
+    assert fake.submitted and "2.4 GB 持ったまま" in text and job_lock.holder is None

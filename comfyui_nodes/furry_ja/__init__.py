@@ -5,4 +5,14 @@ try:
 except ImportError:  # imported outside ComfyUI (unit tests)
     NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS = {}, {}
 
+try:
+    from aiohttp import web
+    from server import PromptServer
+
+    from .restart import register
+
+    register(PromptServer.instance, web)
+except (ImportError, AttributeError):  # imported outside ComfyUI (unit tests)
+    pass
+
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
