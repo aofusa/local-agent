@@ -38,6 +38,7 @@
 | キャラクター参照で色が焼ける・ギラつく | キャラクターの強度を下げる（0.6 前後） |
 | 画像の役割が思ったものにならない | 添付時に役割を選ぶ。または `1枚目のキャラ` `2枚目のポーズ` のように序数で書く |
 | タグの前に思考文が出る / 遅い | ルータのプリセットが `reasoning = off` か確認（`setup-llm.ps1` を再実行してルータを再起動） |
+| `doctor` で「preset matches config/host_models.json」が NG、カタログを変えたのに効かない | ルータのプリセットが古い。`setup-llm` で作り直してルータを再起動 |
 | 参照画像を送っても説明が空 | プリセットの `mmproj` のファイルがあるか確認（`doctor.ps1` の preset と model の行） |
 | ルータのログに `ErrorOutOfDeviceMemory` | プリセットに `load-mode = mmap` があるか確認（`setup-llm.ps1` が書く）。ComfyUI の ROCm が GPU メモリを持ったままなら ComfyUI を再起動 |
 | `langgraph dev` が `UnicodeDecodeError: 'cp932'` で落ちる | `start-langgraph.ps1` から起動する（`PYTHONUTF8=1` を設定します） |

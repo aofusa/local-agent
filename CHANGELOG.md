@@ -2,6 +2,10 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- `qwen4-35b-a3b-abliterated` の思考から文字種の制限を外した（2026-12-22）:
+  - `src/furry_agent/two_phase.py` を追加し、ルータが思考（制限なし）と出力（CP932 に制限）を分けて生成して 1 つの応答で返す。`config/host_models.json` の `harness.charset_answer_only` で有効にする。思考だけのサンプリング（`think_temp` など）も指定できる。高速モードと他のモデルは変わらない。
+  - Mac M4 の比較（10 問 × 3 回）で、正解は同じ 27/30、時間は中央値で約 21% 短縮。
+  - `doctor` が、カタログより古いルータのプリセット（`tools/llm/models.ini`）と空のプリセットを検出する。カタログを変えたら `setup-llm` で作り直す。
 - 検索最終段（主張検証・統合）の推論モデル統一（`reload` モード）と `read()` LoRA 引き継ぎ修正（2026-12-22）:
   - `src/furry_agent/chat_graph.py` の `read()` で `Selection` 再構築時に `reader_lora_path` / `reader_lora_scale` が欠落していた問題を修正し、worker でも AtomicChat Uncensored LoRA が確実に適用されるようにした。
   - ルータの推論モデルが reader と同居できない場合を `reload` モードとし、検索ラウンド中のみ一時 unload → `think` モード中間ラウンドの `critique` は軽量モデル（4 シナリオ × 3 回比較で 4.9 倍高速・メモリ 1/3・追加検索要否 12/12 の `bonsai-2-9b-abliterated` を第 1 優先）を都度起動・即停止 → 全ラウンド終了後に選択中の推論モデルを 1 回だけ再ロードして `claim_extract` / `claim_verify` / `synthesize` / `claim_audit` を一貫実行する方式へ更新（代理リーダーはルータ不在時のフォールバックに変更）。

@@ -44,6 +44,7 @@ comfyui_nodes/furry_ja/               ComfyUI カスタムノード（eject / sp
 src/furry_agent/families.py           モデル系統の名前（sdxl / flux / krea2 / anima）と系統ごとの参照画像の可否
 src/furry_agent/model_catalog.py      config/host_models.json の読み込み・検証、id の解決、使えるかの判定
 src/furry_agent/models_api.py         GET /models（/coder/turn と同じ http.app。ルータ、ComfyUI、別ホストの接続先に問い合わせて available / reason）
+src/furry_agent/two_phase.py          思考は制限せず、出力だけ文字種を制限する 2 回の生成（mlx_router から使う）
 src/furry_agent/mlx_router.py         macOS の MLX 優先のルータ（llama.cpp のルータと同じ API、子は mlx_lm.server か llama-server）
 config/host_models.json               選べる推論モデル・画像モデルと、モデルごとのパラメータ
 scripts/host_models.py                セットアップ用: 画像モデルのファイルの一覧と、ルータのプリセットの書き出し
