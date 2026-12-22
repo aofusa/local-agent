@@ -13,7 +13,8 @@
     filter      a small model (Bonsai 2 4B) keeps the relevant results; already read URLs are dropped; readers are chosen
     read        one per reader (Send): a Bonsai 2 9B llama-server opens pages and extracts fact cards
     judge       think only: progress text while the critic works
-    critique    think only: the leader (reload mode: Bonsai 2 9B, stopped right after) scores every sub-question (answered / partial / open), lists
+    critique    think only: the leader (reload mode: Bonsai 2 9B, stopped right after; the router's LLM
+                when no small critic is installed) scores every sub-question (answered / partial / open), lists
                 contradictions and writes the next intents; search_agent.next_round decides another round
                 (up to 4 rounds, 12 pages, SEARCH_WALL_CLOCK_S) or the stop reason
     synthesize  the leader writes one answer from the cards with [n] citations, the open sub-questions, the
@@ -679,20 +680,24 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
             {"role": "system", "content": await _prompt(settings, "system_search_critique.txt")},
             {"role": "user", "content": sa.reflect_input(search, cards, refs)}]
         try:
-            if search.get("mode") == "reload":
-                async def ask_critique(client, selection):
-                    async with _held(token):
-                        return await sa.ask_json(client, critique_messages, sa.Reflect,
-                                                 max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
-
-                reflect, selection = await _run_model(config, settings, "critique", PORT_LEADER, ask_critique,
-                                                      leader_resident=False)
-                roles["critic"] = selection.model.label
-            else:
-                client, label = await _leader_client(config, settings, state)
+            async def ask_critique(client, selection=None):
                 async with _held(token):
-                    reflect = await sa.ask_json(client, critique_messages, sa.Reflect,
-                                                max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
+                    return await sa.ask_json(client, critique_messages, sa.Reflect,
+                                             max_tokens=capped(settings, client, CRITIQUE_TOKENS), temperature=0.2)
+
+            small = None
+            if search.get("mode") == "reload":
+                try:
+                    reflect, small = await _run_model(config, settings, "critique", PORT_LEADER, ask_critique,
+                                                      leader_resident=False)
+                    roles["critic"] = small.model.label
+                except SelectionError as exc:
+                    # No small critic on this host (the Mac's minimal set) and no room for another 27B: the router's
+                    # LLM judges. It stays loaded for the answer, or is unloaded below before the next readers.
+                    log.info("no search model for the critique (%s): the router's LLM does it", exc)
+            if small is None:
+                client, label = await _leader_client(config, settings, state)
+                reflect = await ask_critique(client)
                 roles["critic"] = label
         except asyncio.CancelledError:
             await asyncio.shield(_cleanup(token, llm, unload=True))
@@ -710,6 +715,13 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
                    "pages_read": search["pages_read"], "decision": "search" if go else reason})
     search["rounds"] = rounds
     search["roles"] = roles
+    if go and search.get("mode") == "reload":
+        try:
+            if await llm.loaded():
+                await llm.unload_all()  # the critic was the router's LLM; the next readers need the memory
+        except LLMError as exc:
+            await _cleanup(token, llm, unload=True)
+            return _fail(state, exc, "search")
     if go:
         added = [{**i, "round": current + 1} for i in search["next_intents"]]
         search.update({"intents": [*search["intents"], *added], "pending": [i["id"] for i in added],

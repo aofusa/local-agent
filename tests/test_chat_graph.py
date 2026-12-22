@@ -693,6 +693,27 @@ async def test_proxy_planner_is_stopped_before_the_router_leads(models_dir):
     assert world.synth == ["llm"] and world.live == set() and job_lock.holder is None
 
 
+@pytest.mark.parametrize("rounds", [1, 2])
+async def test_router_llm_critiques_when_no_search_model_fits(models_dir, rounds):
+    """The Mac's minimal set: only the 27B can critique and there is no room for a second copy of it."""
+    for model in CATALOG.tasks["critique"]:
+        if model != "bonsai-2.5-27b-abliterated":
+            (models_dir[0] / CATALOG.models[model].file).unlink(missing_ok=True)
+    world = World(free_mb=9000)  # a reader fits, the 27B (6900 + 3072 reserve) does not
+    world.reflect = _open_q2_until(rounds)
+    state, message = await _run("/search topic", world, _settings(models_dir), mode="think")
+    trace = message.additional_kwargs["search_trace"]
+    assert trace["mode"] == "reload" and trace["stop_reason"] == "sufficient" and world.critiques == rounds
+    assert "bonsai-2.5-27b-abliterated" not in world.started and world.synth == ["llm"]
+    # Never resident together: every search model starts after the router's LLM was unloaded.
+    loaded = False
+    for event in world.events:
+        loaded = {"llm:chat": True, "llm:unload": False}.get(event, loaded)
+        assert not (loaded and event.startswith("start:")), world.events
+    # After the plan, after a round that goes on, and at the end: no extra reload before the answer.
+    assert world.events.count("llm:unload") == rounds + 1
+
+
 async def test_proxy_start_failure_tries_next_candidate(models_dir):
     world = World()
     world.crash = {"bonsai-2.5-27b-abliterated"}
