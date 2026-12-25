@@ -175,6 +175,9 @@ class ChatSettings:
     search_planner: str = "llm"
     search_engine_mode: str = "single_leader"
     search_onion_mode: str = "auto"
+    search_reranker: bool = True
+    reranker_model: Path = REPO_ROOT / "tools" / "models" / "reranker" / "bge-reranker-v2-m3-Q8_0.gguf"
+    reranker_ngl: int = 0
     search_filter: bool = True
     search_critique: bool = True
     auto_route: bool = True
@@ -266,6 +269,10 @@ class ChatSettings:
             search_planner=planner,
             search_engine_mode=_choice("SEARCH_ENGINE_MODE", "single_leader", ("single_leader", "multi_small")),
             search_onion_mode=_choice("SEARCH_ONION_MODE", "auto", ("auto", "on", "off")),
+            search_reranker=os.environ.get("SEARCH_RERANKER", "1").strip() != "0",
+            reranker_model=_path("SEARCH_RERANKER_MODEL",
+                                 REPO_ROOT / "tools" / "models" / "reranker" / "bge-reranker-v2-m3-Q8_0.gguf"),
+            reranker_ngl=_int("SEARCH_RERANKER_NGL", 0, 0, 999),
             search_filter=os.environ.get("SEARCH_FILTER", "1").strip() != "0",
             search_critique=os.environ.get("SEARCH_CRITIQUE", "1").strip() != "0",
             auto_route=os.environ.get("SEARCH_AUTO_ROUTE", "1").strip() != "0",

@@ -48,7 +48,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from furry_agent import (audio_input, chat_media, claim_nodes, claim_verify as cv, code_nodes, control_nodes, modes,
-                         search_agent as sa, write_nodes, writing)
+                         reranker, search_agent as sa, write_nodes, writing)
 from furry_agent.bonsai_select import Catalog, Selection, SelectionError, select_model
 from furry_agent.bonsai_worker import Ledger, WorkerError, run_reader
 from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageError, _ask, capped, _cleanup, _conf,
@@ -736,11 +736,36 @@ async def filter_hits(state: ChatState, config: RunnableConfig) -> dict:
     try:
         single = search.get("mode") == "single_leader"
         if single:
-            # Single-leader mode: skip 4B LLM filter; rank hits deterministically (Phase 3 adds semantic reranker).
+            # Single-leader mode: skip 4B LLM filter; use semantic reranker when available, else lexical ranking.
             if len(hits) > 1 and any(i["tool"] != "browse" for i in search["intents"]):
-                hits = sa.rank_hits_lexical(hits, search.get("goal") or search["question"],
-                                            extra_terms=search.get("keywords") or None)
-                roles["filter"] = "lexical"
+                q_rank = search.get("goal") or search["question"]
+                rerank_fn = _conf(config).get("reranker_fn")
+                rerank_exe = settings.llama_upstream_server or settings.llama_server
+                if rerank_fn is not None:
+                    try:
+                        hits = await reranker.rerank_hits(hits, q_rank, rerank_fn, extra_terms=search.get("keywords") or None)
+                        roles["filter"] = "reranker"
+                    except Exception as exc:
+                        log.info("reranker hit filter fallback to lexical: %s", exc)
+                        hits = sa.rank_hits_lexical(hits, q_rank, extra_terms=search.get("keywords") or None)
+                        roles["filter"] = "lexical"
+                elif settings.search_reranker and reranker.reranker_available(rerank_exe, settings.reranker_model):
+                    srv = None
+                    try:
+                        srv = await reranker.start_reranker(rerank_exe, settings.reranker_model, settings.base_port + 10,
+                                                            ngl=settings.reranker_ngl, logs_dir=settings.logs_dir)
+                        hits = await reranker.rerank_hits(hits, q_rank, srv.score, extra_terms=search.get("keywords") or None)
+                        roles["filter"] = f"reranker ({settings.reranker_model.stem})"
+                    except Exception as exc:
+                        log.info("reranker hit filter fallback to lexical: %s", exc)
+                        hits = sa.rank_hits_lexical(hits, q_rank, extra_terms=search.get("keywords") or None)
+                        roles["filter"] = "lexical"
+                    finally:
+                        if srv is not None:
+                            await asyncio.shield(srv.stop())
+                else:
+                    hits = sa.rank_hits_lexical(hits, q_rank, extra_terms=search.get("keywords") or None)
+                    roles["filter"] = "lexical"
         elif settings.search_filter and len(hits) > 2 and any(i["tool"] != "browse" for i in search["intents"]):
             async def judge(client, selection):
                 return await sa.ask_json(client, [
@@ -857,42 +882,66 @@ async def _read_single_leader(payload: dict, config: RunnableConfig, settings: C
             log.info("single_leader fetch failed url=%s: %r", url, exc)
             return None
 
-    for job in payload["jobs"]:
-        intent, hits = job["intent"], job["hits"]
-        for h in hits:
-            client.allow(h["url"])
-        to_open = [h["url"] for h in hits if ledger.claim(h["url"])][:2]
-        entry: dict[str, Any] = {"intent_id": intent["id"], "kind": "read", "opened": list(to_open), "error": None,
-                                 "tool_call": False}
-        pages = await asyncio.gather(*(_fetch_one(u) for u in to_open)) if to_open else []
-        focus = f"{question} {intent.get('q', '')} {intent.get('why', '')}"
-        sources = {h["url"]: f"{h.get('title', '')} {h.get('snippet', '')}" for h in hits}
-        excerpts: list[str] = []
-        for url, page in zip(to_open, pages):
-            if page:
-                sources[url] = sources.get(url, "") + " " + page.title + " " + page.text
-                focused = sa.focus_text(page.text, focus, limit=4000, extra_terms=keywords)
-                safe_focused = focused.replace("```", "'''")
-                excerpts.append(f"URL: {url}\nタイトル: {page.title}\n```text\n{safe_focused}\n```")
-        if not excerpts:
-            excerpts = [f"URL: {h['url']}\nタイトル: {h.get('title', '')}\n抜粋: {h.get('snippet', '')}" for h in hits[:3]]
-        user = (f"質問: {question}\n調べる意図: {intent.get('why') or intent.get('q', '')}\n\n"
-                "以下のページ抜粋から、質問に関係する事実・定義・比較・数値・日付・反証だけを URL ごとに"
-                "事実カード JSON（cards）で抜き出してください。open_page は不要です。\n\n" + "\n\n".join(excerpts))
+    rerank_fn = _conf(config).get("reranker_fn")
+    rerank_srv = None
+    rerank_exe = settings.llama_upstream_server or settings.llama_server
+    if rerank_fn is None and settings.search_reranker and reranker.reranker_available(rerank_exe, settings.reranker_model):
         try:
-            async with _held(token):
-                parsed = await sa.ask_json(llm, [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                           sa.Cards, max_tokens=capped(settings, llm, CARD_TOKENS), temperature=0.1)
-            allowed = {h["url"] for h in hits}
-            found = sa.card_dicts(parsed, allowed) or sa.snippet_cards(hits)
-            cards += _card_fields(sa.verify_cards(found, sources), intent)
-        except asyncio.CancelledError:
-            await asyncio.shield(_cleanup(token, llm, unload=True))
-            raise
-        except (LLMError, SearchError) as exc:
-            entry["error"] = str(exc)[:300]
-            cards += _card_fields(sa.verify_cards(sa.snippet_cards(hits), {}), intent)
-        logs.append(entry)
+            rerank_srv = await reranker.start_reranker(rerank_exe, settings.reranker_model, settings.base_port + 10,
+                                                       ngl=settings.reranker_ngl, logs_dir=settings.logs_dir)
+            rerank_fn = rerank_srv.score
+        except Exception as exc:
+            log.info("reranker page focus fallback to lexical: %s", exc)
+            rerank_srv = None
+
+    try:
+        for job in payload["jobs"]:
+            intent, hits = job["intent"], job["hits"]
+            for h in hits:
+                client.allow(h["url"])
+            to_open = [h["url"] for h in hits if ledger.claim(h["url"])][:2]
+            entry: dict[str, Any] = {"intent_id": intent["id"], "kind": "read", "opened": list(to_open), "error": None,
+                                     "tool_call": False}
+            pages = await asyncio.gather(*(_fetch_one(u) for u in to_open)) if to_open else []
+            focus = f"{question} {intent.get('q', '')} {intent.get('why', '')}"
+            sources = {h["url"]: f"{h.get('title', '')} {h.get('snippet', '')}" for h in hits}
+            excerpts: list[str] = []
+            for url, page in zip(to_open, pages):
+                if page:
+                    sources[url] = sources.get(url, "") + " " + page.title + " " + page.text
+                    if rerank_fn is not None:
+                        try:
+                            focused = await reranker.rerank_focus_text(page.text, focus, 4000, rerank_fn,
+                                                                       extra_terms=keywords)
+                        except Exception as exc:
+                            log.info("reranker chunk fallback: %s", exc)
+                            focused = sa.focus_text(page.text, focus, limit=4000, extra_terms=keywords)
+                    else:
+                        focused = sa.focus_text(page.text, focus, limit=4000, extra_terms=keywords)
+                    safe_focused = focused.replace("```", "'''")
+                    excerpts.append(f"URL: {url}\nタイトル: {page.title}\n```text\n{safe_focused}\n```")
+            if not excerpts:
+                excerpts = [f"URL: {h['url']}\nタイトル: {h.get('title', '')}\n抜粋: {h.get('snippet', '')}" for h in hits[:3]]
+            user = (f"質問: {question}\n調べる意図: {intent.get('why') or intent.get('q', '')}\n\n"
+                    "以下のページ抜粋から、質問に関係する事実・定義・比較・数値・日付・反証だけを URL ごとに"
+                    "事実カード JSON（cards）で抜き出してください。open_page は不要です。\n\n" + "\n\n".join(excerpts))
+            try:
+                async with _held(token):
+                    parsed = await sa.ask_json(llm, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                               sa.Cards, max_tokens=capped(settings, llm, CARD_TOKENS), temperature=0.1)
+                allowed = {h["url"] for h in hits}
+                found = sa.card_dicts(parsed, allowed) or sa.snippet_cards(hits)
+                cards += _card_fields(sa.verify_cards(found, sources), intent)
+            except asyncio.CancelledError:
+                await asyncio.shield(_cleanup(token, llm, unload=True))
+                raise
+            except (LLMError, SearchError) as exc:
+                entry["error"] = str(exc)[:300]
+                cards += _card_fields(sa.verify_cards(sa.snippet_cards(hits), {}), intent)
+            logs.append(entry)
+    finally:
+        if rerank_srv is not None:
+            await asyncio.shield(rerank_srv.stop())
     log.info("single_leader read cards=%d seconds=%.1f", len(cards), time.monotonic() - started)
     return {"cards": cards, "logs": logs}
 
