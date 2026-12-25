@@ -130,6 +130,9 @@ class ChatSettings:
     llm_remote_kind: str = ""
     llm_api_key: str = ""
     llm_thinking: bool = True
+    # Whether the model sees images (catalog "vision") and the longest side it is given (catalog "image_side").
+    llm_vision: bool = False
+    llm_image_side: int = 768
     # Context window of the router's 27B (scripts/setup-llm.ps1 writes ctx-size from config/host_models.json).
     llm_ctx: int = 32768
     # No response for this long ends a model call or a wait (AGENT_IDLE_TIMEOUT_S, 20 minutes). Model calls stream,

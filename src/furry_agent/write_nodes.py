@@ -29,7 +29,7 @@ from furry_agent import search_agent as sa, writing
 from furry_agent.config import env_int
 from furry_agent.chat_common import (CONTROL_RECORD, ChatState, _ask, capped, _cleanup, _decision, _edited_args, _fail,
                                      _final, _held, _hitl, _is_think, _llm, _lock, _progress, _prompt, _settings,
-                                     _usage, end_or_record, log)
+                                     _usage, end_or_record, log, with_material)
 from furry_agent.job_lock import JobLockBusy
 from furry_agent.llm_client import LLMError
 
@@ -69,7 +69,7 @@ async def write_brief(state: ChatState, config: RunnableConfig) -> dict:
     settings = _settings(config)
     llm = _llm(config, settings)
     route = state["route"]
-    request = route["text"]
+    request = with_material(state, route["text"])
     old = dict(state.get("artifact") or {})
     think = _is_think(state)
     token = state.get("lock_token")
@@ -132,7 +132,7 @@ async def write_draft(state: ChatState, config: RunnableConfig) -> dict:
     token = state.get("lock_token")
     try:
         token = await _lock(state, config, settings)
-        user = writing.draft_input(artifact, route["text"], chapter=chapter, continuation=continuation,
+        user = writing.draft_input(artifact, with_material(state, route["text"]), chapter=chapter, continuation=continuation,
                                    instruction=instruction)
         async with _held(token):
             reply, thoughts = await _ask(state, settings, llm,
