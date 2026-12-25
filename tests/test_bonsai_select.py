@@ -38,6 +38,9 @@ def test_catalog_has_the_models_and_user_roles():
         assert spec.text_only is True
         assert spec.params == {"temp": 1.0, "top-p": 0.95, "top-k": 64}
     assert CATALOG.models["gemma-4-e4b-heretic"].subdir == "llm"
+    for task in ("route", "filter", "worker"):
+        assert CATALOG.tasks[task].index("gemma-4-e2b-heretic") < CATALOG.tasks[task].index("gemma-4-e4b-heretic")
+    assert CATALOG.tasks["critique"].index("gemma-4-e4b-heretic") < CATALOG.tasks["critique"].index("gemma-4-e2b-heretic")
 
 
 def test_large_model_never_chosen_while_leader_resident():

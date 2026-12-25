@@ -18,7 +18,7 @@
 | Qwen4-35B-A3B Abliterated（`Abiray` GSQ-RCO Q3_K_XXS + `ngram-IQ4_NL` + `mmproj-BF16`） | 選べる推論モデル（**最有力推奨**）。MoE（総 35B / 活性約 3B）+ 10.73 GB N-gram テーブルを SSD オンデマンド読み込み（`--lazy-mode on`） | 2026-12 評価で採用。Apache-2.0、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **9.78 tok/s**（Qwen3.8 比 5.4〜6.9 倍）、Mac M4 で **23.99〜24.10 tok/s**（同 3.8 倍）を Vision 有効のまま達成し、全タスク・セキュリティ検証に合格 |
 | Muse-Glimmer-1.5-30B Uncensored（`unsloth` `UD-Q4_K_XL` + `AtomicChat` LoRA + `ggml-org` DFlash-2 `Q4_0` + `mmproj-Q8_0`） | 選べる推論モデル（**精度優先・64k 文脈**）。Meta QAT 4-bit グリッド（一致率 99.90%）を保持したまま 8.6 MB 無検閲 LoRA と `q8_0` KV 量子化を併用 | 2026-12 精度優先最適化で `IQ3_S`（92.06%）から更新。Apache-2.0、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **5.27〜6.27 tok/s**（`IQ3_S` 比 2.2 倍高速化）、Mac M4 で **4.03〜6.19 tok/s**、65,536 文脈・公式サンプリング（`temp=1.0 / top_p=0.95 / top_k=64`）・`reasoning_effort=medium` で全タスク・Gate 4 に合格 |
 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、Qwen と同じく context 32768 で使う |
-| Gemma 4 E4B heretic（SC117、QAT UD-Q4_K_XL、mmproj 付き） | 選べる推論モデル（軽量・画像が速い）。既定は変えない | 2026-12-25 に検閲解除版 4 種と公式版を比べて選んだ（[audio-input-design.md](audio-input-design.md) §3.4）。Mac M4 で画像 1 枚に 0.4〜1.7 秒 |
+| Gemma 4 E4B heretic（`llmfan46` `Q4_K_M`、mmproj 付き） | 選べる推論モデル（軽量・画像が速い）。既定は変えない。検索ではテキスト専用（`--no-mmproj`）で共有利用 | 2026-12-25 に検閲解除版 4 種と公式版を比べて当初 `SC117` を採用（[audio-input-design.md](audio-input-design.md) §3.4）。2026-12-26 の検索 probe・静的/動的セキュリティ再評価により、1 段サプライチェーンかつ `--reasoning off` + `json_schema` での思考暴走が無い `llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF`（`Q4_K_M`, KL 0.0076, Apache-2.0）へ切り替え |
 
 ### 別ホストの推論モデル（v0.13.0）
 
@@ -155,6 +155,13 @@
 |---|---|---|---|---|---|
 | Ternary-Bonsai-2.5-27B abliterated PTQ1_0 | 32768 | 6.1 s | 7,118 MB | 7.8 tok/s | plan, critique, synthesize |
 | Qwen3-1.7B-heretic Q4_K_M | 8192 | 1.1 s | 3,127 MB | 64.8 tok/s | route, filter, worker（単独再計測。27B 終了直後の連続実行では macOS のページ回収と重なり `mem_mb=1` となった） |
+| **Gemma 4 E4B heretic（`llmfan46` `Q4_K_M`、`--no-mmproj`、upstream `b13525`）** | 8192 | **1.0 s** | **3,423 MB** | **29.5 tok/s** | route, plan, filter, critique, synthesize（3回反復 15/15、`worker` は 0/3。静的監査・動的インジェクション耐性 PASS。推論モデルの本体 `tools/models/llm/` を共有） |
+| **Gemma 4 E2B heretic（`llmfan46` `Q4_K_M`、`--no-mmproj`、upstream `b13525`）** | 8192 | **1.0 s** | **1,281 MB** | **55.3 tok/s** | route, plan, filter, worker, synthesize（3回反復 15/15、`tool_ok=True`、`critique` は 0/3。静的監査・動的インジェクション耐性 PASS。推論モデルへは非追加） |
+
+- **Gemma 4 E4B / E2B 検索モデル評価と `llmfan46` 統一（2026-12-26）**:
+  - 検索ワーカー（`LlamaServer`）に `--no-mmproj` 強制（推論以外のテキストオンリー動作）、`engine: "llamacpp-upstream"` 対応、モデル別 `params`（`temp=1.0, top-p=0.95, top-k=64`）、`subdir: "llm"` による推論モデル本体共有を追加。
+  - E4B / E2B 各 6 候補の GGUF 静的セキュリティ監査（`chat_template` インジェクション検査・EOF 余剰バイト 0・サプライチェーン段数・KL 差）および Mac M4 での 3 回反復 probe・動的間接プロンプトインジェクション耐性テストを実施。旧 `SC117` E4B（2 段変換）は `plan` 0/3（`--reasoning off` + `json_schema` 下で思考トークン暴走・空出力）と `worker` 0/3 だった一方、`llmfan46` E4B（1 段・KL 0.0076）は `plan` 3/3・動的インジェクション耐性 PASS（5/6 合格）を確認し、推論モデル含め `llmfan46` へ統一した。
+  - `config/search_models.json` の優先順位は既存の Bonsai 2 優先を維持しつつ、下位フォールバックに Gemma 4（`route`/`filter`/`worker` は E2B→E4B、`plan`/`critique`/`synthesize` は E4B→E2B）を配置。Bonsai 2 を省いた Mac 軽量構成では `route`/`filter`/`worker` を `gemma-4-e2b-heretic`、`critique` を `gemma-4-e4b-heretic` が担う。
 
 - Q1_0 / PQ2_0 / PTQ1_0 は素の llama.cpp では動かないため、PrismML の fork（Vulkan 版）を使う。27B のルータも同じ build にまとめた。
 - **軽量検索モデルの無検閲 Bonsai 2 移行で採らなかった候補（2026-12）**: `Huihui-Qwen3.5-9B-abliterated`（Q4_K_M 5.63 GB / IQ4_XS 5.10 GB）は Bonsai 2 9B（2.00 GB）の 2.5〜2.8 倍の容量で Ally X での reader 並列を圧迫するため不採用。`Huihui-Qwen3.5-4B / 2B-abliterated`（2.71 GB / 1.27 GB）も Bonsai 2 4B（0.95 GB）より重いため不採用。`AtomicChat/LFM3-1.7B-Uncensored-GGUF` は Apache-2.0 ではない独自ライセンスのため不採用。なお `GET /lora-adapters` で AtomicChat LoRA が `scale: 1.0` で適用されていることも確認済み。
