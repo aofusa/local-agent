@@ -223,6 +223,21 @@ class TorSearchClient:
                         result.hits, result.error = hits, None
                         break
                     result.error = f"{provider}: CAPTCHA/ブロック" if looks_like_captcha(markup) else f"{provider}: 0 件"
+                # Safe fallback when onion engines are unreachable or anti-bot gated: search clearnet for .onion refs.
+                if not result.hits:
+                    ddg_q = query if ".onion" in query.lower() else f"{query} .onion"
+                    form = {"q": ddg_q[:200], "kl": "jp-jp" if is_japanese_text(query) else "wt-wt"}
+                    for provider, endpoint in PROVIDERS:
+                        try:
+                            _, body, ctype = await self._get(http, "POST", endpoint, form)
+                        except (httpx.HTTPError, SearchError):
+                            continue
+                        markup = self._decode(body, ctype)
+                        hits = parse_ddg(markup, endpoint)[: self.max_results]
+                        if hits:
+                            result.provider = f"onion_fallback:{provider}"
+                            result.hits, result.error = hits, None
+                            break
                 for hit in result.hits:
                     self.allow(hit.url)
                 for hit in result.hits[:pages]:

@@ -2,6 +2,14 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- 検索機能の抜本改善（`single_leader` 標準化・軽量リランカー・あいまい検索/動的ピボット・CP932 統一・v3 `.onion` 対応、2026-12-26）:
+  - **単一推論モデル常駐型（`single_leader`）を新標準化**: 選択中の推論モデルを unload せず計画・読解・批評・主張検証・統合まで一貫実行（再ロード 0 回・小型 `llama-server` 起動 0 回）。従来の複数小型モデル構成は `multi_small` 互換モードとして維持。優先順位は `configurable.search_engine_mode`（Web UI 明示指定）> `.env` の `SEARCH_ENGINE_MODE` > 既定 `single_leader`。`GET /models` に `search_options` を追加し、`agent-chat-ui` に検索方式切替（既定 / 単一推論 / 小型並列）を配置。
+  - **軽量セマンティックリランカー統合（`src/furry_agent/reranker.py`）**: `tools/llama-upstream/.../llama-server --reranking`（`/v1/rerank`）と `bge-reranker-v2-m3-Q8_0.gguf`（約 606 MB、CPU `-ngl 0`）を短命プロセスとして統合し、スニペット選別および取得ページの段落チャンク抽出をセマンティック順位付けへ強化（Apple M4 実測: 起動 0.83 秒・4 文書推論中央値 133.7 ms、日英クロスリンガル・言い換え文書を上位分離）。未配置時は拡張 `focus_text` へ自動フォールバック。
+  - **あいまい検索・意図深掘り・動的ピボット強化**: `route`/`plan`/`critique`/`synthesize` への会話履歴注入、プランナの拡張キーワード（類義語・英語訳・関連概念）生成、`focus_text` の前後 ±2 行文脈ウィンドウ＋リード文保持、`critique` での新論点追加（`new_subquestions` 最大 2 件）と `single_leader` での 0 件時 1 回リトライ、`think` モードの統合回答の構造化・文字数緩和。
+  - **CP932 / Shift_JIS 日本語判定の統一（`src/furry_agent/ja_text.py`）**: `claim_verify.names` へ CP932 漢字 2 文字以上アンカーを追加、DDG `kl` パラメータを CP932 日本語判定で `jp-jp` / `wt-wt` へ動的切替。
+  - **v3 `.onion` 検索対応と Web UI 切替（`AUTO` / `ON` / `OFF`）**: v3 `.onion`（56 文字 base32）を Tor `socks5h://` 経由で許可（v2・IP・ローカル網は拒否継続）、Haystak / Ahmia パーサと安全なフォールバックを実装し、`agent-chat-ui` に `.onion` 切替（既定 `AUTO`）を追加。
+  - **バグ修正**: `tor_service.py` の `timeout_s=None` タイムアウト時 `TypeError` 修正、`claim_verify.py` の到達不能分岐除去、`search_agent.py` の `apply_filter` 非効率修正、DDG CAPTCHA 検出ログ追加。
+
 - 検索ワーカーのテキスト専用 upstream Gemma 4 E4B / E2B 対応と `gemma-4-e4b-heretic` の `llmfan46` 統一（2026-12-26）:
   - `src/furry_agent/bonsai_worker.py` / `bonsai_select.py` / `chat_models.py` / `bonsai_probe.py` / `config.py` に `--no-mmproj` 強制（推論以外のテキストオンリー動作）、`engine: "llamacpp-upstream"` 選択、モデル別 CLI `params`、`subdir`（`tools/models/llm/` 本体共有）を追加。
   - `config/search_models.json` に `gemma-4-e4b-heretic` と `gemma-4-e2b-heretic`（`llmfan46` `Q4_K_M`、推論モデルへは非追加）を Bonsai 2 の下位フォールバックとして追加（`route`/`filter`/`worker` は E2B→E4B、`plan`/`critique`/`synthesize` は E4B→E2B）。
