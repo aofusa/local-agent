@@ -22,7 +22,7 @@
                          ▼
                    llama.cpp       http://127.0.0.1:8080/v1（ルータ。macOS は MLX 優先。ループバックのみ）
                    チャットタブ: LangGraph ──> llama.cpp ルータ / 検索用 llama-server（検索中だけ）/ Tor / Docker
-別 PC の端末 ──> cirka ──> LangGraph（POST /coder/turn、/runs/stream）
+別 PC の端末 ──> cirka ──> LangGraph（POST /coder/turn・/coder/audio、/runs/stream）
 ```
 
 ## QuickStart

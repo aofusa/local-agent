@@ -24,7 +24,7 @@ LangGraph から LLM サーバを直接呼んで、タグ生成や画像・動�
 | Tor | `127.0.0.1:9050`（SOCKS） | この端末の LangGraph（チャットタブの検索）だけ |
 | PrismML llama-server | `127.0.0.1:18181〜18190` | この端末の LangGraph だけ。検索中だけ起動する |
 | Docker サンドボックス | 待受なし（`--network none`、ポートを公開しない） | この端末の LangGraph が承認後に起動する。`docker` がエンジンにつながればそれを使い、つながらないときだけ Docker Desktop を実行のあいだ起動して止める。`docker` コマンドが無ければ何も起動しない |
-| cirka（CUI） | 待受なし（クライアント） | 利用者の端末で動き、LangGraph の `/coder/turn`・`/coder/health`・`/runs/stream` へ接続する。接続先は設定（`cirka config set host` など）で決める |
+| cirka（CUI） | 待受なし（クライアント） | 利用者の端末で動き、LangGraph の `/coder/turn`・`/coder/audio`・`/coder/health`・`/runs/stream` へ接続する。接続先は設定（`cirka config set host` など）で決める |
 
 ComfyUI は `--listen 127.0.0.1 --port 8188` のままにする。llama.cpp のルータ、Tor、検索用の llama-server もループバックのままにする。他ホストへ開くのは LangGraph と agent-chat-ui だけである。検索の外向き通信は Tor の出口だけを通る（`socks5h://`）。
 
@@ -111,6 +111,7 @@ Qwen3-0.6B-heretic は旧形式のルータの検証に落ちたため、フィ�
 
 - エージェントループは cirka 側に置く。ツール（ファイルの一覧・検索・読み取り・編集・作成、シェル、タスク一覧、質問）は cirka を起動した端末のワークスペースの中だけで実行する。ホストはツールを実行しない。
 - ホストの `POST /coder/turn` は無状態の 1 ターン（SSE: status / thinking / token / tool_call / done / error）。会話やファイルの断片をスレッドやログに残さない（ログは件数と秒数だけ）。システムプロンプトを書き換えない。`job_lock` を握り、画像タブ・チャットタブと同時にルータの 27B を使わない。LangGraph の `langgraph.json` の `http.app`（`src/furry_agent/coder_app.py`）で載せ、グラフは増やさない。
+- 音声（[audio-input-design.md](audio-input-design.md) §6）: `/audio <パス> [指示]` と `--audio` は、ワークスペースの中の音声ファイルを `POST /coder/audio` へ送り（SSE: status / progress / result / error）、返った文を資料として会話に入れる。文字起こしを利用者の指示にせず、指示の無い `/audio` ではモデルを呼ばない。音声を扱うツールはモデルに渡さない。ホストは `job_lock` を握ってチャットタブと同じ順で処理し、音声と作業用の WAV を成功・失敗・中断のどれでも消し、名前と内容をログに残さない。
 - 検索と画像は既存のグラフ（`chat` の `configurable.task=search`、`agent`）を `/runs/stream` で呼ぶ。cirka は LLM サーバ・ComfyUI・Tor へ直接つながない。返った画像はワークスペースの `cirka-outputs/` に保存し、モデルにはパスだけを渡す。
 - 許可モードの既定は `auto`（利用者の指定、v0.8.0）: 編集とコマンドを確認なしで実行し、`policy::guarded` の一覧（push、reset --hard、再帰的な削除、ダウンロードの直接実行、sudo、公開、ディスク・電源・レジストリ）に当たるコマンドだけ確認する。`default` は編集とコマンドの前に確認、`accept-edits` は編集だけ自動、`plan` は実行しない、`bypass` はすべて確認なしで明示したときだけ。Shift+Tab は auto / default / accept-edits / plan を巡回し、bypass には入らない。ワークスペースの外と秘密ファイル（`.env`、鍵、`credentials*` など）はどのモードでも扱わない。
 - 認証は足さない（ヘッダの差し込み口 `auth_header` だけ）。

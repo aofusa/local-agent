@@ -73,7 +73,7 @@
 
 ### 音声のモデル（`audio`）
 
-チャットタブの音声ファイル（[audio-input-design.md](audio-input-design.md)）に使います。`scripts/setup-audio-models` がファイルを取得し、ルータのプリセットに節を足します（ほかの節は変えません）。`.env` の設定はありません。
+チャットタブと cirka の音声ファイル（[audio-input-design.md](audio-input-design.md)）に使います。`scripts/setup-audio-models` がファイルを取得し、ルータのプリセットに節を足します（ほかの節は変えません）。`.env` の設定はありません。
 
 | キー | 既定 | 内容 |
 |---|---|---|
@@ -207,7 +207,7 @@
 - トークンの値を上げても、1 回の呼び出しは context（`LLM_CONTEXT` 32768、`BONSAI_CTX` 8192）の範囲に収めます。context を超えて設定してもそれ以上増えません。
 - コンテナ実行の上限（60 秒、2g、2 CPU、256 pids、ネットワークなし、実行 2 回）は安全のための規則なので、`.env` では変えません。参照画像の 4 枚、生成の既定値（832×1216、steps 28 など）、主張の検証の門（20 字の一致）も同じく固定です。
 
-cirka 向けの `POST /coder/turn` は、`LLM_URL`、`LLM_MODEL`、`LLM_CONTEXT`、`AGENT_IDLE_TIMEOUT_S`、`JOB_LOCK_TIMEOUT_S` を使います。
+cirka 向けの `POST /coder/turn` は、`LLM_URL`、`LLM_MODEL`、`LLM_CONTEXT`、`AGENT_IDLE_TIMEOUT_S`、`JOB_LOCK_TIMEOUT_S` を使います。`POST /coder/audio` は、`LLM_URL`、後ろの 2 つと、カタログの `audio` を使います。
 
 ## タイムアウト
 
@@ -220,6 +220,7 @@ cirka 向けの `POST /coder/turn` は、`LLM_URL`、`LLM_MODEL`、`LLM_CONTEXT`
 | ComfyUI の生成（タグ生成と画像生成） | その prompt の進捗イベント（ノードの実行、サンプラーの 1 ステップごとの進捗など）。ComfyUI の LM Connect ノードがルータを待つ時間（read timeout）も同じ値にする |
 | ComfyUI のキューが空くのを待つ / もう片方のタブの処理を待つ | 相手の処理が続いていること（ComfyUI がキューに応答している、相手がロックの期限を延ばしている）。止まった相手のロックは 15 分の期限で外れる |
 | cirka の `/coder/turn` | トークンと、待っているあいだ 5 秒ごとに送る状態通知 |
+| cirka の `/coder/audio` | 進み具合と、処理のあいだ 5 秒ごとに送る通知 |
 
 - 次のものは時間の上限を既定で持ちません（設定すれば掛かります）: 思考モードの検索全体（`SEARCH_WALL_CLOCK_S`）、主張の検証（`CLAIM_TIMEOUT_S`）、自律モード（`CONTROLLER_WALL_CLOCK_S`）、reader 1 体（`SEARCH_TOTAL_TIMEOUT_S`）、ほかのタブを待つ時間（`JOB_LOCK_TIMEOUT_S`、`SANDBOX_WAIT_S`）。量はラウンド・ページ・手数・主張の数で決まります。
 - 次のものは短い上限を残しています。エージェント全体を止めるものではなく、その 1 件を諦めて先へ進むためのものです: Tor 経由の検索・ページ取得の HTTP リクエスト 1 回（`SEARCH_TIMEOUT_S`、30 秒。止まったページは飛ばします）、Tor の起動（`TOR_BOOTSTRAP_TIMEOUT_S`、90 秒）、reader の 1 ページの取得（`BONSAI_PAGE_TIMEOUT_S`、20 秒）、ComfyUI・ルータ・Docker への状態確認の HTTP リクエスト。

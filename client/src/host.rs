@@ -127,12 +127,21 @@ pub struct Health {
 /// SSE framing: `event:` / `data:` lines, blank line ends one event. Feeds partial chunks.
 #[derive(Default)]
 pub struct SseParser {
+    /// Bytes of a line that has not ended: a chunk may stop inside a multi-byte character.
+    rest: Vec<u8>,
     buf: String,
     event: String,
     data: Vec<String>,
 }
 
 impl SseParser {
+    pub fn feed_bytes(&mut self, chunk: &[u8]) -> Vec<(String, String)> {
+        self.rest.extend_from_slice(chunk);
+        let Some(end) = self.rest.iter().rposition(|b| *b == b'\n') else { return vec![] };
+        let lines: Vec<u8> = self.rest.drain(..=end).collect();
+        self.feed(&String::from_utf8_lossy(&lines))
+    }
+
     pub fn feed(&mut self, chunk: &str) -> Vec<(String, String)> {
         self.buf.push_str(chunk);
         let mut out = Vec::new();
@@ -266,7 +275,7 @@ pub struct HostClient {
     pub base: String,
     http: reqwest::Client,
     auth: Option<(String, String)>,
-    idle: Duration,
+    pub(crate) idle: Duration,
 }
 
 impl HostClient {
@@ -284,7 +293,7 @@ impl HostClient {
         }
     }
 
-    fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let mut r = self.http.request(method, format!("{}{}", self.base, path));
         if let Some((name, value)) = &self.auth {
             r = r.header(name.as_str(), value.as_str());
@@ -385,7 +394,7 @@ impl HostClient {
                 Ok(Some(Ok(bytes))) => bytes,
             };
             last_activity = std::time::Instant::now();
-            for (event, data) in parser.feed(&String::from_utf8_lossy(&chunk)) {
+            for (event, data) in parser.feed_bytes(&chunk) {
                 if let Some(ev) = parse_turn_event(&event, &data) {
                     on_event(&ev);
                     events.push(ev);
@@ -448,7 +457,7 @@ impl HostClient {
                 Ok(Some(Ok(b))) => b,
             };
             last_activity = std::time::Instant::now();
-            for (event, data) in parser.feed(&String::from_utf8_lossy(&chunk)) {
+            for (event, data) in parser.feed_bytes(&chunk) {
                 match event.as_str() {
                     "values" => {
                         if let Ok(v) = serde_json::from_str::<Value>(&data) {
@@ -496,6 +505,17 @@ mod tests {
         assert!(got.is_empty());
         got = p.feed("llo\"}\n\nevent: done\r\ndata: {}\r\n\r\n");
         assert_eq!(got, vec![("token".into(), "{\"text\":\"hello\"}".into()), ("done".into(), "{}".into())]);
+    }
+
+    #[test]
+    fn a_chunk_may_end_inside_a_character() {
+        let bytes = "event: token\ndata: {\"text\":\"検索の結果\"}\n\n".as_bytes();
+        for cut in 1..bytes.len() {
+            let mut p = SseParser::default();
+            let mut got = p.feed_bytes(&bytes[..cut]);
+            got.extend(p.feed_bytes(&bytes[cut..]));
+            assert_eq!(got, vec![("token".to_string(), "{\"text\":\"検索の結果\"}".to_string())], "cut {cut}");
+        }
     }
 
     #[test]

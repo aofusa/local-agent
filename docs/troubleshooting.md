@@ -62,6 +62,7 @@
 | cirka「ホストに届きません」 | `cirka status` で確認。`cirka config set host http://<LAN IP>:2024`（`localhost` は cirka を動かす PC 自身のこと）。ホスト側で `open-firewall.ps1` を実行し、LangGraph が起動しているか確認 |
 | cirka「ホストに /coder/turn がありません」 | ホストの local-agent が v0.7.0 より古い。更新して LangGraph を再起動する |
 | cirka が「… の処理を待っています」のまま進まない | 画像タブやチャットタブが共有ロックを使っている。終われば自動で進む（最大 600 秒） |
+| cirka の `/audio`「音声に対応していません」「音声のモデルがありません」 | 前者はホストの local-agent が古い（更新して `uv sync`、LangGraph を再起動）。後者は `setup-audio-models` を実行し、LLM ルータと LangGraph を再起動する |
 | cirka「文脈が溢れました」 | `/compact` で会話を要約するか、依頼を小さく区切る（ホストの 27B は既定 context 32768） |
 | cirka のロゴや枠が崩れる・色が出ない | Windows Terminal など UTF-8 と 24 ビット色の使える端末で開く。色を消すなら `NO_COLOR=1`。端末が狭いと文字だけのロゴになる |
 | cirka の auto で確認メニューが出る | git push や再帰的な削除など、取り返しのつかない操作だけは auto でも確認する。毎回聞かれたくなければ「はい、以後このセッションでは確認しない」を選ぶ |

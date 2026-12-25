@@ -9,7 +9,7 @@ LAN 内の別ホストのブラウザ（agent-chat-ui）や CUI（cirka）から
 - **画像タブ**: LangGraph が ComfyUI へ投入し、ComfyUI のワークフローが llama.cpp のルータの LLM でタグ（または英語の説明文）を作り、LLM を unload してから拡散モデルで静止画を作る。画像はこの端末に保存し、同じ画像を UI に返す。
 - **チャットタブ**: 会話、Tor 経由の検索（出典と主張の突き合わせ付き）、文章、コード（承認後に Docker で実行）、自律モード。音声ファイル（音を聞き分け、言葉があれば文字起こしして推論モデルへ渡す）と、画像に対応する推論モデルでの画像の添付。
 - **動画タブ**: 画像 1 枚と日本語の指示を LangGraph が ComfyUI へ投入し、ワークフローの中で LLM が英語の動きの説明を作り、LLM を unload してから Wan 2.2 I2V（umT5 → High → Low の順に 1 つずつ。ケモノ向けの LoRA）で短い動画を作る。動画はこの端末に保存し、LangGraph が UI に配信する。
-- **cirka**: 利用者の端末で動く CUI。モデルはこの端末の LLM を `POST /coder/turn` で使い、ツールは cirka の端末で実行する。
+- **cirka**: 利用者の端末で動く CUI。モデルはこの端末の LLM を `POST /coder/turn` で使い、ツールは cirka の端末で実行する。音声ファイルは `POST /coder/audio` で文にして、次の依頼の資料にする。
 - 推論モデル・画像モデル・動画モデルは `config/host_models.json` の一覧から、Web は送信ボタン横、cirka は `/model`・`/image-model` で選ぶ。推論モデルには別ホストの llama.cpp や OpenAI 互換サービス（項目の `endpoint`）も並べられ、チャットタブと `/coder/turn` だけがそれを使う。
 
 ## 文書
@@ -30,7 +30,7 @@ ComfyUI と LLM サーバの呼び出し順、ノード ID、プロンプト契�
 
 ```
 他ホストのブラウザ ─> agent-chat-ui（:3000）─> LangGraph（:2024。graph agent = 画像、chat = チャット、video = 動画、
-                                                 http.app = /coder/turn・/coder/health・/models・/media/video・/media/audio）
+                                                 http.app = /coder/turn・/coder/audio・/coder/health・/models・/media/video・/media/audio）
 別ホストの cirka ──────────────────────────────> LangGraph
 LangGraph ─> ComfyUI（127.0.0.1:8188）─> llama.cpp ルータ（127.0.0.1:8080）  画像: LLM → eject → 拡散モデル
                                                                           動画: LLM → eject → umT5 → High → Low（1 つずつ）
@@ -48,7 +48,8 @@ LangGraph ─> llama.cpp ルータ / 検索用 llama-server（127.0.0.1:18181〜
 - ノード ID、LLM の出力の JSON 契約（`{"positive","negative"}`）、unload の順は変えない。LangGraph が書き換えてよいのはマップのスロットと LoRA の挿入だけ。
 - モデル、LoRA、モデルごとのパラメータは `config/host_models.json` に書く（`.env` やコードに直書きしない）。動画モデルも同じ。`.env` に置くのは端末の性能に合わせる値（`VIDEO_*` など）だけ。クライアントは id を送り、ホストは未知・使えない id を拒否して、別のモデルへ自動で替えない。
 - 音声は「全モデルを unload → 子プロセスの CED-base（聞き分け）→ 話し声の候補があるときだけ Qwen3-ASR → unload → 今までの流れ」の順で、載せるモデルは常に 1 つ。音声が無いメッセージの流れは変えない。音声そのものは推論モデルにも別ホストにも渡さない。
-- 画像タブ・チャットタブ・動画タブ・`/coder/turn` は `job_lock` で直列化する。同時に複数の生成を走らせない。
+- cirka の音声の文字起こしは資料として渡し、指示にしない（指示の無い `/audio` ではモデルを呼ばない）。ホストは処理の後に音声を消し、名前も内容もログに残さない。
+- 画像タブ・チャットタブ・動画タブ・`/coder/turn`・`/coder/audio` は `job_lock` で直列化する。同時に複数の生成を走らせない。
 - 検索の通信は LangGraph だけが Tor（`socks5h://`）経由で開く。コードの実行は承認後に `sandbox.py` の Docker だけで行う。
 - cirka のツールは cirka の端末のワークスペースの中だけで実行する。ホストはツールを実行せず、会話やファイルの中身を残さない。
 
@@ -78,7 +79,7 @@ LangGraph ─> llama.cpp ルータ / 検索用 llama-server（127.0.0.1:18181〜
 
 | 場所 | 内容 |
 |---|---|
-| `src/furry_agent/` | LangGraph のグラフ（`graph.py` 画像、`chat_graph.py` チャット、`video_graph.py` 動画）、`coder_gate.py`（`/coder/turn`）、`models_api.py`（`/models`）、`media_api.py`（`/media/video`、`/media/audio`）、`audio_input.py`・`audio_worker.py`（音声）、`model_catalog.py`、`mlx_router.py`（macOS） |
+| `src/furry_agent/` | LangGraph のグラフ（`graph.py` 画像、`chat_graph.py` チャット、`video_graph.py` 動画）、`coder_gate.py`（`/coder/turn`）、`coder_audio.py`（`/coder/audio`）、`models_api.py`（`/models`）、`media_api.py`（`/media/video`、`/media/audio`）、`audio_input.py`・`audio_worker.py`（音声）、`model_catalog.py`、`mlx_router.py`（macOS） |
 | `comfyui_nodes/furry_ja/` | ComfyUI のカスタムノード（eject、ckpt、split、動画の段ごとの読み込みと release など） |
 | `workflows/` | ワークフローのテンプレートとマップ（`scripts/build_workflows.py` が `prompts/` から生成。手で直さない） |
 | `prompts/` | システムプロンプト |

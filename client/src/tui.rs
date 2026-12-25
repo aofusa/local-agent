@@ -25,7 +25,7 @@ const SPINNER: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶"
 const BOX_MAX: usize = 100;
 pub const SLASH: &[&str] = &[
     "/help", "/status", "/host", "/mode", "/model", "/image-model", "/models", "/plan", "/auto", "/accept-edits", "/default", "/cd", "/undo", "/compact",
-    "/search", "/image", "/todos", "/resume", "/forget", "/logo", "/clear", "/quit",
+    "/search", "/image", "/audio", "/todos", "/resume", "/forget", "/logo", "/clear", "/quit",
 ];
 
 // --- text helpers -----------------------------------------------------------------------------------------------
@@ -821,6 +821,7 @@ impl Terminal {
             "ask_user" => "Ask",
             "web_search" => "Web Search",
             "image_generate" => "Image",
+            "audio" => "Audio",
             _ => "Tool",
         }
     }
