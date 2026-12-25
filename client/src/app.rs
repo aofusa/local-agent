@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use serde_json::json;
 
 use crate::agent::{Agent, HostBrain, StopReason};
+use crate::audio::{self, AudioEvent};
 use crate::config::{self, Config, Mode, Permission};
 use crate::host::{HostClient, Msg, ToolCall};
 use crate::models::{self, Kind};
@@ -75,6 +76,7 @@ const HELP: &str = "\
 /compact              会話を要約して文脈を空ける
 /search <q>           ホストの Web 検索（Tor 経由）
 /image <指示>         ホストの画像生成（結果は cirka-outputs/）
+/audio <パス> [指示]  音声ファイルを文字にする（指示が無ければ、次の依頼の資料にする）
 /todos                タスク一覧
 /resume               このディレクトリの直前のセッションを再開
 /forget               いまのセッションのログを消して新しく始める
@@ -185,6 +187,74 @@ impl App {
         }
         self.agent.history.push(user);
         self.agent.history.push(reply);
+    }
+
+    /// `/audio <path> [instruction]`. Without an instruction nothing is sent to the model: what is said in the
+    /// recording is not the user's request, and auto mode would run commands for it.
+    async fn audio_command(&mut self, arg: &str) {
+        if arg.is_empty() {
+            self.ui.note("/audio <パス> [指示]（パスに空白があるときは \"…\" で囲めます）");
+            return;
+        }
+        let Some((path, instruction)) = audio::split_arg(&self.agent.tools.ws, arg) else {
+            self.ui.styled(&format!("  ✗ 音声ファイルが見つかりません: {arg}（パスと指示の間は空白で区切ります）"), "err");
+            return;
+        };
+        if !self.hear(&path).await {
+            return;
+        }
+        if instruction.is_empty() {
+            self.ui.note("モデルにはまだ送っていません。次の依頼の資料になります");
+        } else {
+            self.request(&instruction).await;
+        }
+    }
+
+    /// Have the host turn a recording into text, show it and keep it as material. False when it did not work out.
+    pub async fn hear(&mut self, raw: &str) -> bool {
+        self.load_models().await;
+        let checked = match &self.host_models {
+            Some(list) => audio::limits(list).and_then(|limits| audio::check(&self.agent.tools.ws, raw, &limits)),
+            None => Err("ホストに届かないか、local-agent が古いため、音声を送れません（/status で確認）".into()),
+        };
+        let path = match checked {
+            Ok(p) => p,
+            Err(e) => {
+                self.ui.styled(&format!("  ✗ {e}"), "err");
+                return false;
+            }
+        };
+        self.ui.event(UiEvent::ToolStart { name: "audio".into(), summary: self.agent.tools.ws.rel(&path) });
+        self.busy.store(true, Ordering::SeqCst);
+        self.agent.cancel.store(false, Ordering::SeqCst);
+        let cancel = self.agent.cancel.clone();
+        let ui = &mut self.ui;
+        let result = HostClient::new(&self.config)
+            .hear(&path, &mut |e| ui.event(match e {
+                AudioEvent::Status(s) => UiEvent::Status(s),
+                AudioEvent::Tick => UiEvent::Tick,
+            }), &|| cancel.load(Ordering::SeqCst))
+            .await;
+        self.busy.store(false, Ordering::SeqCst);
+        let heard = match result {
+            Ok(h) => h,
+            Err(e) => {
+                self.ui.event(UiEvent::ToolEnd { name: "audio".into(), ok: false, content: e.to_string() });
+                return false;
+            }
+        };
+        let summary = if heard.words { "文字にしました" } else { "聞き取れる言葉はありませんでした" };
+        self.ui.event(UiEvent::ToolEnd { name: "audio".into(), ok: true, content: summary.into() });
+        for l in heard.text.lines() {
+            self.ui.line(&format!("     {l}"));
+        }
+        for msg in audio::messages(&heard) {
+            if let Some(s) = &mut self.agent.session {
+                s.append_msg(&msg);
+            }
+            self.agent.history.push(msg);
+        }
+        true
     }
 
     async fn set_host(&mut self, url: &str, save: bool) {
@@ -421,6 +491,7 @@ impl App {
             }
             "/search" if !arg.is_empty() => self.direct_tool("web_search", json!({"query": arg}), &format!("/search {arg}")).await,
             "/image" if !arg.is_empty() => self.direct_tool("image_generate", json!({"prompt": arg}), &format!("/image {arg}")).await,
+            "/audio" => self.audio_command(arg).await,
             "/todos" => {
                 let todos = self.agent.tools.todos.clone();
                 if todos.is_empty() {

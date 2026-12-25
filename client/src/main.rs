@@ -5,6 +5,7 @@ mod agent;
 mod app;
 mod art;
 mod art_data;
+mod audio;
 mod config;
 mod context;
 mod host;
@@ -42,6 +43,9 @@ struct Cli {
     /// 1 回だけ依頼して結果を表示して終わる（確認が要る操作は拒否。--permission で許可）
     #[arg(short = 'p', long = "print")]
     prompt: Option<String>,
+    /// 音声ファイル（ワークスペースの中）を文にして、最初の依頼の資料にする
+    #[arg(long)]
+    audio: Option<String>,
     /// このディレクトリの直前のセッションを再開する
     #[arg(long)]
     resume: bool,
@@ -222,6 +226,12 @@ async fn main() -> ExitCode {
     app.new_session();
     if cli.resume {
         app.command("/resume").await;
+    }
+    if let Some(path) = &cli.audio {
+        // Without its material a one-shot request is not sent.
+        if !app.hear(path).await && cli.prompt.is_some() {
+            return ExitCode::from(1);
+        }
     }
     if let Some(prompt) = &cli.prompt {
         let stop = app.request(prompt).await;
