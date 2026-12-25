@@ -31,8 +31,8 @@ def test_shipped_catalog_lists_the_requested_models():
     catalog = mc.load_catalog()
     assert list(catalog.inference) == [
         "muse-glimmer-1.5-30b-uncensored", "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated",
-        "bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
-    assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:4]
+        "bonsai-2.5-27b-abliterated", "gemma-4-e4b-heretic", "mac-bonsai-2.5-27b-abliterated", "mac-bonsai-2.5-27b-openai"]
+    assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:5]
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
     assert catalog.inference["qwen4-35b-a3b-abliterated"].params.get("lazy-mode") == "on"
@@ -170,7 +170,7 @@ def test_inference_availability_falls_back_to_files(tmp_path, monkeypatch):
     assert "muse-glimmer-1.5-30b-uncensored" not in avail
     assert mc.inference_unavailable(catalog, [
         "qwen3.8-27b-abliterated", "qwen4-35b-a3b-abliterated",
-        "muse-glimmer-1.5-30b-uncensored", "bonsai-2.5-27b-abliterated"]) == {}
+        "muse-glimmer-1.5-30b-uncensored", "bonsai-2.5-27b-abliterated", "gemma-4-e4b-heretic"]) == {}
 
 
 def test_every_image_family_has_its_map():
@@ -201,3 +201,80 @@ def test_preset_check_finds_what_the_catalog_changed(tmp_path):
     assert host_models.preset_check(preset) == [f"[{model.id}] cache-ram: なし -> 0"]
     preset.write_text("version = 1\n", encoding="utf-8")
     assert host_models.preset_check(preset) == ["モデルがひとつもありません"]
+
+
+# --- the audio section (docs/audio-input-design.md §7.1) ---------------------------------------------------------------
+
+
+def test_the_recogniser_is_a_router_section_that_nobody_can_pick(tmp_path, monkeypatch):
+    catalog = mc.load_catalog()
+    asr = catalog.audio.asr
+    assert asr.id == "qwen3-asr-1.7b" and asr.id not in catalog.inference
+    assert [m.id for m in catalog.router_models][-1] == asr.id and not any(m.remote for m in catalog.router_models)
+    with pytest.raises(mc.ModelChoiceError):
+        mc.resolve_inference(asr.id, catalog)
+    monkeypatch.setenv("BONSAI_MODELS_DIR", str(tmp_path))
+    assert "ced-base.int8.onnx" in mc.audio_unavailable(catalog, [asr.id])
+    (tmp_path / "audio").mkdir()
+    for path in mc.tagger_paths(catalog.audio):
+        path.write_bytes(b"x")
+    assert mc.audio_unavailable(catalog, [asr.id]) == ""
+    assert asr.label in mc.audio_unavailable(catalog, ["qwen4"]) and asr.label in mc.audio_unavailable(catalog, None)
+
+
+def test_vision_models_and_their_image_size():
+    sides = {m.id: m.image_side for m in mc.load_catalog().inference.values() if m.vision}
+    assert sides == {"muse-glimmer-1.5-30b-uncensored": 512, "qwen4-35b-a3b-abliterated": 768,
+                     "qwen3.8-27b-abliterated": 768, "gemma-4-e4b-heretic": 768}
+
+
+@pytest.mark.parametrize("change", [
+    {"asr": {"id": "qwen4-35b-a3b-abliterated"}}, {"tagger": {}}, {"speech_threshold": 0}, {"speech_threshold": 1.5},
+    {"max_seconds": "long"}, {"cloud": True}])
+def test_a_malformed_audio_section_is_refused(change):
+    raw = copy.deepcopy(RAW)
+    raw["audio"].update(change)
+    with pytest.raises(mc.CatalogError, match="audio"):
+        mc.parse_catalog(raw)
+
+
+def test_every_audio_and_gemma_file_can_be_downloaded():
+    catalog = mc.load_catalog()
+    gemma = catalog.inference["gemma-4-e4b-heretic"]
+    names = {d.get("target") or d["file"] for key in ("audio", gemma.id) for d in catalog.downloads[key]}
+    assert names == {gemma.gguf["file"], gemma.gguf["mmproj"], catalog.audio.asr.gguf["file"],
+                     catalog.audio.asr.gguf["mmproj"], catalog.audio.tagger, catalog.audio.labels}
+
+
+def test_preset_add_keeps_every_other_line(tmp_path, monkeypatch, capsys):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import host_models
+
+    monkeypatch.setattr(host_models, "_gpu_layers", lambda path, offload: 99)
+    monkeypatch.setenv("BONSAI_MODELS_DIR", str(tmp_path))
+    (tmp_path / "llm").mkdir()
+    catalog = mc.load_catalog()
+    gemma, asr = catalog.inference["gemma-4-e4b-heretic"], catalog.audio.asr
+    for name in (gemma.gguf["file"], gemma.gguf["mmproj"], asr.gguf["file"]):
+        (tmp_path / "llm" / name).write_bytes(b"x")
+    preset = tmp_path / "models.ini"
+    before = "version = 1\n\n[qwen4-35b-a3b-abliterated]\nmodel = mine.gguf\ntemp = 0.123\n"
+    preset.write_text(before, encoding="utf-8")
+    argv = ["preset-add", "--out", str(preset), "--ids", f"{gemma.id},{asr.id}", "--models-dir", str(tmp_path)]
+    host_models.main(argv)
+    assert "mmproj" in json.loads(capsys.readouterr().out)[1]["skipped"]["reason"]  # deaf without its mmproj
+    (tmp_path / "llm" / asr.gguf["mmproj"]).write_bytes(b"x")
+    host_models.main(argv)
+    assert [s.get("role") for s in json.loads(capsys.readouterr().out)] == [None, "audio"]
+    text = preset.read_text(encoding="utf-8")
+    assert text.startswith(before)
+    host_models.main(argv)
+    assert preset.read_text(encoding="utf-8") == text  # again: the same file
+    from furry_agent.mlx_router import read_preset
+
+    sections = {s.id: s.settings for s in read_preset(preset)}
+    assert list(sections) == ["qwen4-35b-a3b-abliterated", gemma.id, asr.id]
+    assert sections[asr.id]["mmproj"].endswith(asr.gguf["mmproj"]) and sections[asr.id]["n-gpu-layers"] == "99"
+    assert not [x for x in host_models.preset_check(preset) if gemma.id in x or asr.id in x]
+    with pytest.raises(SystemExit):
+        host_models.main([*argv[:4], "mac-bonsai-2.5-27b-openai"])

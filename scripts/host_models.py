@@ -19,6 +19,14 @@
         (scripts/mlx_router.py serves those; the rest stay on llama-server).
         Prints the sections as JSON.
 
+    uv run python scripts/host_models.py preset-add --out tools/llm/models.ini --ids a,b [--models-dir DIR] [...]
+        Write only the sections of these ids (an inference entry or the speech recogniser) into an existing preset:
+        a section that is there is replaced, a new one is appended, every other line stays as it is.
+
+    uv run python scripts/host_models.py model-files --ids a,b
+        JSON list of the "downloads" of these keys (a model id, or "audio"): {"folder", "repo", "file", "name", "size",
+        "sha256"}; the folder is under tools/models (BONSAI_MODELS_DIR).
+
     uv run python scripts/host_models.py preset-check --preset tools/llm/models.ini
         Compare the preset's sections with the catalog (context, params, harness) and COMMON, and list what is out of date
         (exit code 1). The preset is only rewritten by the setup, so a catalog change silently has no effect until then.
@@ -125,69 +133,129 @@ def _value(value) -> str:
     return str(value)
 
 
-def preset(args) -> list[dict]:
-    catalog = load_catalog()
+def _section(model, args, spec: dict) -> dict:
+    """The preset section of one model: {"id", "settings"}, or {"skipped": {...}} when its file is not here."""
+    settings: dict = {}
+    mlx_dir = ROOT / "tools" / "models" / "mlx" / model.mlx["repo"].replace("/", "--") if model.mlx else None
+    if args.engine == "mlx" and mlx_dir is not None and (mlx_dir / "config.json").exists():
+        settings = {"engine": "mlx", "model": mlx_dir.as_posix(), "ctx-size": model.context}
+        settings.update({k: v for k, v in model.params.items()})
+        for hk, hv in model.harness.items():
+            settings[f"harness-{hk.replace('_', '-')}"] = hv
+        return {"id": model.id, "settings": settings}
+    if model.gguf["catalog"] == "llm_model" and args.qwen_model:
+        path = Path(args.qwen_model)
+    else:
+        path = gguf_path(model)
+    if path is None or not path.exists():
+        return {"skipped": {"id": model.id, "reason": f"GGUF がありません: {path}"}}
+    # The recogniser hears through its mmproj: without it there is nothing to serve.
+    listens = model.id == _asr_id()
+    if listens and not (path.parent / model.gguf["mmproj"]).exists():
+        return {"skipped": {"id": model.id, "reason": f"mmproj がありません: {path.parent / model.gguf['mmproj']}"}}
+    offload = model.gpu_offload if model.gpu_offload is not None else args.offload
+    if model.engine:
+        settings["engine"] = model.engine
+    settings["model"] = Path(os.path.abspath(path)).as_posix()
+    if model.gguf["catalog"] == "llm_model":
+        mmproj = Path(args.qwen_mmproj) if args.qwen_mmproj else path.parent / spec["mmproj"]["file"]
+        if model.vision and mmproj.exists():
+            settings["mmproj"] = mmproj.resolve().as_posix()
+    elif model.gguf["catalog"] == "downloads":
+        if (model.vision or listens) and model.gguf.get("mmproj"):
+            mmproj = path.parent / model.gguf["mmproj"]
+            if mmproj.exists():
+                settings["mmproj"] = mmproj.resolve().as_posix()
+        if model.gguf.get("draft"):
+            draft = path.parent / model.gguf["draft"]
+            if draft.exists():
+                settings["model-draft"] = draft.resolve().as_posix()
+        if model.gguf.get("lora"):
+            lora = path.parent / model.gguf["lora"]
+            if lora.exists():
+                settings["lora"] = lora.resolve().as_posix()
+    settings["ctx-size"] = model.context
+    auto_fit = model.params.get("fit") == "on" or bool(model.params.get("moe-cache-fit"))
+    if model.gpu_offload is not None or not auto_fit:
+        settings["n-gpu-layers"] = _gpu_layers(path, offload)
+    settings.update(COMMON)
+    settings.update(model.params)
+    for hk, hv in model.harness.items():
+        settings[f"harness-{hk.replace('_', '-')}"] = hv
+    settings["sleep-idle-seconds"] = args.sleep_idle if args.sleep_idle is not None else spec.get("sleep_idle_s", 300)
+    return {"id": model.id, "settings": settings, **({"role": "audio"} if listens else {})}
+
+
+def _asr_id() -> str:
+    audio = load_catalog().audio
+    return audio.asr.id if audio else ""
+
+
+def _section_lines(section: dict) -> list[str]:
+    return [f"[{section['id']}]"] + [f"{k} = {_value(v)}" for k, v in section["settings"].items()]
+
+
+def _sections(args, ids: set[str] | None = None) -> list[dict]:
     spec = json.loads((ROOT / "config" / "llm_model.json").read_text(encoding="utf-8"))
     if args.models_dir:
         os.environ["BONSAI_MODELS_DIR"] = args.models_dir
-    sections, skipped = [], []
-    for model in catalog.inference.values():
-        if model.remote:  # served by another host (catalog "endpoint"): not a section of this router
-            continue
-        settings: dict = {}
-        mlx_dir = ROOT / "tools" / "models" / "mlx" / model.mlx["repo"].replace("/", "--") if model.mlx else None
-        if args.engine == "mlx" and mlx_dir is not None and (mlx_dir / "config.json").exists():
-            settings = {"engine": "mlx", "model": mlx_dir.as_posix(), "ctx-size": model.context}
-            settings.update({k: v for k, v in model.params.items()})
-            for hk, hv in model.harness.items():
-                settings[f"harness-{hk.replace('_', '-')}"] = hv
-            sections.append({"id": model.id, "settings": settings})
-            continue
-        if model.gguf["catalog"] == "llm_model" and args.qwen_model:
-            path = Path(args.qwen_model)
-        else:
-            path = gguf_path(model)
-        if path is None or not path.exists():
-            skipped.append({"id": model.id, "reason": f"GGUF がありません: {path}"})
-            continue
-        offload = model.gpu_offload if model.gpu_offload is not None else args.offload
-        if model.engine:
-            settings["engine"] = model.engine
-        settings["model"] = Path(os.path.abspath(path)).as_posix()
-        if model.gguf["catalog"] == "llm_model":
-            mmproj = Path(args.qwen_mmproj) if args.qwen_mmproj else path.parent / spec["mmproj"]["file"]
-            if model.vision and mmproj.exists():
-                settings["mmproj"] = mmproj.resolve().as_posix()
-        elif model.gguf["catalog"] == "downloads":
-            if model.vision and model.gguf.get("mmproj"):
-                mmproj = path.parent / model.gguf["mmproj"]
-                if mmproj.exists():
-                    settings["mmproj"] = mmproj.resolve().as_posix()
-            if model.gguf.get("draft"):
-                draft = path.parent / model.gguf["draft"]
-                if draft.exists():
-                    settings["model-draft"] = draft.resolve().as_posix()
-            if model.gguf.get("lora"):
-                lora = path.parent / model.gguf["lora"]
-                if lora.exists():
-                    settings["lora"] = lora.resolve().as_posix()
-        settings["ctx-size"] = model.context
-        auto_fit = model.params.get("fit") == "on" or bool(model.params.get("moe-cache-fit"))
-        if model.gpu_offload is not None or not auto_fit:
-            settings["n-gpu-layers"] = _gpu_layers(path, offload)
-        settings.update(COMMON)
-        settings.update(model.params)
-        for hk, hv in model.harness.items():
-            settings[f"harness-{hk.replace('_', '-')}"] = hv
-        settings["sleep-idle-seconds"] = args.sleep_idle if args.sleep_idle is not None else spec.get("sleep_idle_s", 300)
-        sections.append({"id": model.id, "settings": settings})
+    # A model served by another host (catalog "endpoint") is not a section of this router.
+    return [_section(model, args, spec) for model in load_catalog().router_models if ids is None or model.id in ids]
+
+
+def preset(args) -> list[dict]:
+    result = _sections(args)
+    sections = [s for s in result if "id" in s]
     lines = ["version = 1"]
     for section in sections:
-        lines += ["", f"[{section['id']}]"] + [f"{k} = {_value(v)}" for k, v in section["settings"].items()]
+        lines += ["", *_section_lines(section)]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    return [*sections, *({"skipped": s} for s in skipped)]
+    return [*sections, *(s for s in result if "skipped" in s)]
+
+
+def _ids(text: str) -> set[str]:
+    return {x.strip() for x in text.split(",") if x.strip()}
+
+
+def preset_add(args) -> list[dict]:
+    """Replace or append the sections of ``--ids`` and keep every other line of the preset as it is."""
+    ids = _ids(args.ids)
+    unknown = sorted(ids - {m.id for m in load_catalog().router_models})
+    if not ids or unknown:
+        raise SystemExit(f"--ids にはこのホストで動かすモデルの id を書いてください（不明: {', '.join(unknown) or 'なし'}）")
+    out = Path(args.out)
+    if not out.exists():
+        raise SystemExit(f"プリセットがありません: {out}（先に scripts/setup-llm を実行してください）")
+    result = _sections(args, ids)
+    blocks: list[list[str]] = [[]]
+    for line in out.read_text(encoding="utf-8").splitlines():
+        if line.startswith("["):
+            blocks.append([])
+        blocks[-1].append(line)
+    for section in (s for s in result if "id" in s):
+        new = _section_lines(section)
+        at = next((n for n, block in enumerate(blocks) if block and block[0].strip() == f"[{section['id']}]"), None)
+        if at is None:
+            if blocks[-1] and blocks[-1][-1].strip():
+                blocks[-1].append("")
+            blocks.append(new)
+        else:
+            tail = [""] if at + 1 < len(blocks) else []
+            blocks[at] = [*new, *tail]
+    out.write_bytes(("\n".join(line for block in blocks for line in block) + "\n").encode("utf-8"))
+    return result
+
+
+def model_files(ids: set[str]) -> list[dict]:
+    downloads = load_catalog().downloads
+    unknown = sorted(ids - set(downloads))
+    if unknown:
+        raise SystemExit(f"config/host_models.json の downloads にありません: {', '.join(unknown)}")
+    return [{**{k: item[k] for k in ("folder", "repo", "file", "size", "sha256")},
+             "name": item.get("target") or item["file"].rsplit("/", 1)[-1], "id": key}
+            for key in downloads if key in ids for item in downloads[key]]
 
 
 def preset_check(path: Path) -> list[str]:
@@ -199,8 +267,8 @@ def preset_check(path: Path) -> list[str]:
     if not sections:
         return ["モデルがひとつもありません"]
     for section in sections:
-        model = catalog.inference.get(section.id)
-        if model is None or model.remote:
+        model = next((m for m in catalog.router_models if m.id == section.id), None)
+        if model is None:
             out.append(f"[{section.id}] はカタログにありません")
             continue
         want = {"ctx-size": model.context, **({} if section.engine == "mlx" else COMMON), **model.params,
@@ -221,14 +289,19 @@ def main(argv: list[str] | None = None) -> None:
     w.add_argument("--ids", default="")
     v = sub.add_parser("video-wanted")
     v.add_argument("--ids", default="")
-    p = sub.add_parser("preset")
-    p.add_argument("--out", required=True)
-    p.add_argument("--offload", type=float, default=1.0)
-    p.add_argument("--engine", choices=("llamacpp", "mlx"), default="llamacpp")
-    p.add_argument("--qwen-model", default="")
-    p.add_argument("--qwen-mmproj", default="")
-    p.add_argument("--models-dir", default="")
-    p.add_argument("--sleep-idle", type=int, default=None)
+    for command in ("preset", "preset-add"):
+        p = sub.add_parser(command)
+        p.add_argument("--out", required=True)
+        p.add_argument("--offload", type=float, default=1.0)
+        p.add_argument("--engine", choices=("llamacpp", "mlx"), default="llamacpp")
+        p.add_argument("--qwen-model", default="")
+        p.add_argument("--qwen-mmproj", default="")
+        p.add_argument("--models-dir", default="")
+        p.add_argument("--sleep-idle", type=int, default=None)
+        if command == "preset-add":
+            p.add_argument("--ids", required=True)
+    f = sub.add_parser("model-files")
+    f.add_argument("--ids", required=True)
     c = sub.add_parser("preset-check")
     c.add_argument("--preset", required=True)
     args = parser.parse_args(argv)
@@ -243,6 +316,10 @@ def main(argv: list[str] | None = None) -> None:
         result = wanted(ids)
     elif args.command == "video-wanted":
         result = video_wanted({x.strip() for x in args.ids.split(",") if x.strip()} or None)
+    elif args.command == "model-files":
+        result = model_files(_ids(args.ids))
+    elif args.command == "preset-add":
+        result = preset_add(args)
     else:
         result = preset(args)
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
