@@ -130,11 +130,13 @@ async def probe_model(settings: ChatSettings, spec: ModelSpec, path: Path, tasks
     entry: dict = {"label": spec.label, "file": spec.file, "tasks": {}}
     lora_path = path.parent / spec.lora.file if spec.lora else None
     lora_scale = spec.lora.scale if spec.lora else 1.0
+    exe = settings.server_exe_for(spec.engine)
     for ngl in (99, 0):
         before = free_memory_mb()
-        server = LlamaServer(settings.llama_server, path, free_port(settings.base_port + 20),
+        server = LlamaServer(exe, path, free_port(settings.base_port + 20),
                              max(settings.ctx, LEADER_CTX) if spec.large else settings.ctx, ngl, spec.label,
-                             settings.logs_dir, lora_path=lora_path, lora_scale=lora_scale)
+                             settings.logs_dir, lora_path=lora_path, lora_scale=lora_scale,
+                             params=spec.params, text_only=spec.text_only)
         try:
             entry["boot_s"] = round(await server.start(600 if spec.large else 180), 1)
             entry["mem_mb"] = max(1, before - free_memory_mb())

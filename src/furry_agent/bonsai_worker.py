@@ -113,6 +113,8 @@ class LlamaServer:
     logs_dir: Path | None = None
     lora_path: Path | None = None
     lora_scale: float = 1.0
+    params: dict = field(default_factory=dict)
+    text_only: bool = True
     process: subprocess.Popen | None = field(default=None, repr=False)
     boot_s: float = 0.0
     # Per-process key: the server listens on loopback with CORS open, so a web page in a local browser could
@@ -131,6 +133,14 @@ class LlamaServer:
         cmd = [self.exe, "-m", str(self.model_path), "--host", HOST, "--port", str(self.port),
                "-c", str(self.ctx), "-np", "1", "-ngl", str(self.ngl), "--no-webui", "--jinja",
                "--reasoning", "off", "--cache-ram", "0", "--api-key", self.api_key]
+        if self.text_only:
+            cmd += ["--no-mmproj"]
+        for key, value in self.params.items():
+            if isinstance(value, bool):
+                if value:
+                    cmd += [f"--{key}"]
+            else:
+                cmd += [f"--{key}", str(value)]
         if self.ngl > 0:
             cmd += ["-fa", "on"]  # PTQ1_0 needs flash attention for its Hadamard transform
         if self.lora_path:

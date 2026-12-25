@@ -105,8 +105,8 @@
       "engine": "llamacpp-upstream",
       "gguf": {
         "catalog": "downloads",
-        "file": "gemma-4-E4B-it-heretic-QAT-UD-Q4_K_XL.gguf",
-        "mmproj": "mmproj-gemma-4-E4B-it-heretic-BF16.gguf"
+        "file": "gemma-4-E4B-it-ultra-uncensored-heretic-Q4_K_M.gguf",
+        "mmproj": "gemma-4-E4B-it-mmproj-BF16.gguf"
       },
       "context": 32768,
       "thinking": "qwen3",
@@ -343,12 +343,12 @@
        "size": 2055298080, "sha256": "c4710bf65bd1434e801932207a8912944b0b00153c748949fd76b266f7e5eb48"}
     ],
     "gemma-4-e4b-heretic": [
-      {"folder": "llm", "repo": "SC117/gemma-4-E4B-it-heretic-QAT-GGUF",
-       "file": "gemma-4-E4B-it-heretic-QAT-UD-Q4_K_XL.gguf",
-       "size": 4255261568, "sha256": "063b60c663f52221172f1b7c1a3d929c423134bef16b3f61fae3c64bc7ff0c30"},
-      {"folder": "llm", "repo": "SC117/gemma-4-E4B-it-heretic-QAT-GGUF",
-       "file": "mmproj-gemma-4-E4B-it-heretic-BF16.gguf",
-       "size": 991552320, "sha256": "7c9bafa27f82d658eda805c1d82ef62bb0368e1ff75f64f77de58ad318beaaf9"}
+      {"folder": "llm", "repo": "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
+       "file": "gemma-4-E4B-it-ultra-uncensored-heretic-Q4_K_M.gguf",
+       "size": 5335289696, "sha256": "f9dbbe3bdf396f65aec4e801516a1b868a510d96225417a8aa06763e3c5b97dc"},
+      {"folder": "llm", "repo": "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
+       "file": "gemma-4-E4B-it-mmproj-BF16.gguf",
+       "size": 991552000, "sha256": "ffa64aebf7144bbadd5a1e143b77794d88e76a81cc0168d91de0770eb49e88e0"}
     ],
     "audio": [
       {"folder": "llm", "repo": "ggml-org/Qwen3-ASR-1.7B-GGUF", "file": "Qwen3-ASR-1.7B-Q8_0.gguf",

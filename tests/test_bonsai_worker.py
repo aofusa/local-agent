@@ -31,6 +31,12 @@ def test_command_line_is_loopback_vulkan_and_thinking_off():
     assert cmd[cmd.index("--reasoning") + 1] == "off"
     assert cmd[cmd.index("-ngl") + 1] == "99" and "-fa" in cmd
     assert cmd[cmd.index("--cache-ram") + 1] == "0"
+    assert "--no-mmproj" in cmd
+    cmd_params = LlamaServer("x", Path("m.gguf"), 1, params={"temp": 1.0, "top-p": 0.95, "top-k": 64}).command()
+    assert "--no-mmproj" in cmd_params
+    assert cmd_params[cmd_params.index("--temp") + 1] == "1.0"
+    assert cmd_params[cmd_params.index("--top-p") + 1] == "0.95"
+    assert cmd_params[cmd_params.index("--top-k") + 1] == "64"
     assert "-fa" not in LlamaServer("x", Path("m"), 1, ngl=0).command()
     # A random API key per process, also sent by its client.
     server = LlamaServer("x", Path("m"), 1)
@@ -58,6 +64,22 @@ def test_chat_models_server_uses_8k_for_reader_and_32k_for_large_leader():
     srv_small = _server(None, settings, small, 18181)
     assert srv_small.ctx == 8192 and srv_small.lora_path == Path("b9-lora.gguf") and srv_small.lora_scale == 1.0
     assert _server(None, settings, large, 18190).ctx == 32768
+
+
+def test_chat_models_server_uses_upstream_and_text_only_for_gemma4():
+    from furry_agent.bonsai_select import ModelSpec, Selection
+    from furry_agent.chat_models import _server
+    from furry_agent.config import ChatSettings
+
+    settings = ChatSettings(llama_server="/prism/llama-server", llama_upstream_server="/upstream/llama-server")
+    gemma = Selection("worker", ModelSpec("gemma-4-e4b-heretic", "G4", "llm/g4.gguf", 1, 5200, "small",
+                                          engine="llamacpp-upstream", params={"temp": 1.0, "top-p": 0.95, "top-k": 64}),
+                      1, 5200, Path("llm/g4.gguf"))
+    srv = _server(None, settings, gemma, 18181)
+    assert srv.exe == "/upstream/llama-server"
+    assert srv.text_only is True
+    cmd = srv.command()
+    assert "--no-mmproj" in cmd and cmd[cmd.index("--top-k") + 1] == "64"
 
 
 async def test_read_propagates_reader_lora_to_server_factory(tmp_path):

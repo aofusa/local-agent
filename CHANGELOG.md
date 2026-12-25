@@ -2,6 +2,11 @@
 
 ## Unreleased — 推論 32k / 検索 reader 8k へのコンテキスト拡大と cirka 0.5.0（ターン数無制限化）
 
+- 検索ワーカーのテキスト専用 upstream Gemma 4 E4B / E2B 対応と `gemma-4-e4b-heretic` の `llmfan46` 統一（2026-12-26）:
+  - `src/furry_agent/bonsai_worker.py` / `bonsai_select.py` / `chat_models.py` / `bonsai_probe.py` / `config.py` に `--no-mmproj` 強制（推論以外のテキストオンリー動作）、`engine: "llamacpp-upstream"` 選択、モデル別 CLI `params`、`subdir`（`tools/models/llm/` 本体共有）を追加。
+  - `config/search_models.json` に `gemma-4-e4b-heretic` と `gemma-4-e2b-heretic`（`llmfan46` `Q4_K_M`、推論モデルへは非追加）を Bonsai 2 の下位フォールバックとして追加（`route`/`filter`/`worker` は E2B→E4B、`plan`/`critique`/`synthesize` は E4B→E2B）。
+  - 静的/動的セキュリティ監査および Mac M4 の 3 回反復 probe（`SC117` の `plan` 思考暴走を `llmfan46` で解消、`llmfan46` E4B 5/6 合格・E2B 5/6 合格・動的インジェクション耐性 PASS）を受け、`config/host_models.json` の `gemma-4-e4b-heretic` も `llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF`（`Q4_K_M` + 付属 `mmproj-BF16`）へ更新。
+
 - チャットタブの音声ファイルと画像の添付、Gemma 4 E4B（2026-12-25）:
   - 音声ファイルを送ると、CED-base が音を聞き分け、話し声があれば Qwen3-ASR 1.7B が文字起こしして、選択中の推論モデルが答える。言葉が無ければ何の音かを答える。載せるモデルは常に 1 つ。音声の無いメッセージの流れは変わらない。
   - 画像に対応する推論モデル（Muse Glimmer、Qwen4、Qwen3.8、Gemma 4 E4B）で、チャットに画像を 4 枚まで添付できる。
