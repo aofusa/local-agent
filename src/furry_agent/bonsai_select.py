@@ -43,6 +43,10 @@ class ModelSpec:
     cls: str = "small"
     repo: str = ""
     lora: LoraSpec | None = None
+    engine: str = ""
+    params: dict = field(default_factory=dict)
+    text_only: bool = True
+    subdir: str = ""
 
     @property
     def large(self) -> bool:
@@ -73,7 +77,9 @@ class Catalog:
         models = {
             m["id"]: ModelSpec(m["id"], m.get("label", m["id"]), m["file"], int(m.get("size", 0)),
                                int(m.get("mem_mb", 2000)), m.get("class", "small"), m.get("repo", ""),
-                               _parse_lora(m.get("lora")))
+                               _parse_lora(m.get("lora")), str(m.get("engine") or "").strip().lower(),
+                               dict(m.get("params") or {}), bool(m.get("text_only", True)),
+                               str(m.get("subdir") or "").strip())
             for m in raw["models"]
         }
         tasks = {task: [i for i in raw.get("tasks", {}).get(task, []) if i in models] for task in TASKS}
@@ -188,7 +194,10 @@ def parse_vm_stat(out: str) -> int:
 def available_models(catalog: Catalog, models_dir: Path) -> dict[str, Path]:
     found = {}
     for spec in catalog.models.values():
-        path = Path(models_dir) / spec.file
+        base = Path(models_dir)
+        path = base / spec.subdir / spec.file if spec.subdir else base / spec.file
+        if spec.subdir and not path.is_file():
+            path = base / spec.file
         if not (path.is_file() and (not spec.size or path.stat().st_size == spec.size)):
             continue
         if spec.lora:

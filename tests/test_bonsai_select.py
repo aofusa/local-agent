@@ -16,6 +16,7 @@ def test_catalog_has_the_models_and_user_roles():
         "bonsai-2-4b-abliterated", "bonsai-2-2b-abliterated",
         "bonsai-8b", "ternary-8b", "bonsai-4b", "bonsai-2.5-27b", "bonsai-2.5-27b-abliterated",
         "qwen3.5-4b-heretic", "qwen3-1.7b-heretic", "qwen3-0.6b-heretic",
+        "gemma-4-e4b-heretic", "gemma-4-e2b-heretic",
     }
     assert CATALOG.tasks["synthesize"][0] == "bonsai-2.5-27b-abliterated"
     assert CATALOG.tasks["critique"][0] == "bonsai-2-9b-abliterated"
@@ -31,6 +32,12 @@ def test_catalog_has_the_models_and_user_roles():
     assert CATALOG.models["bonsai-2-9b-abliterated"].lora.file == "Ternary-Bonsai-2-9B-Uncensored-LoRA.gguf"
     assert CATALOG.models["bonsai-2-4b-abliterated"].lora is not None
     assert CATALOG.models["bonsai-2-2b-abliterated"].lora is not None
+    for gid in ("gemma-4-e4b-heretic", "gemma-4-e2b-heretic"):
+        spec = CATALOG.models[gid]
+        assert spec.engine == "llamacpp-upstream"
+        assert spec.text_only is True
+        assert spec.params == {"temp": 1.0, "top-p": 0.95, "top-k": 64}
+    assert CATALOG.models["gemma-4-e4b-heretic"].subdir == "llm"
 
 
 def test_large_model_never_chosen_while_leader_resident():

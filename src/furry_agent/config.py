@@ -174,6 +174,7 @@ class ChatSettings:
     # Waiting for the other tab's job (None = AGENT_IDLE_TIMEOUT_S; the holder renews its lease while it works).
     job_lock_timeout_s: float | None = None
     llama_server: str = ""
+    llama_upstream_server: str = ""
     models_dir: Path = REPO_ROOT / "tools" / "models"
     model_override: str = ""
     ctx: int = 8192
@@ -214,6 +215,10 @@ class ChatSettings:
     @property
     def sandbox_wait_limit_s(self) -> float:
         return self.sandbox_wait_s if self.sandbox_wait_s is not None else self.idle_timeout_s
+
+    def server_exe_for(self, engine: str = "") -> str:
+        """Which llama-server binary runs a search model (PrismML fork by default, upstream for Gemma 4 etc.)."""
+        return self.llama_upstream_server if engine == "llamacpp-upstream" else self.llama_server
 
     @classmethod
     def from_env(cls) -> "ChatSettings":
@@ -257,6 +262,7 @@ class ChatSettings:
             auto_route=os.environ.get("SEARCH_AUTO_ROUTE", "1").strip() != "0",
             job_lock_timeout_s=_optional_float("JOB_LOCK_TIMEOUT_S"),
             llama_server=os.environ.get("BONSAI_LLAMA_SERVER", "").strip(),
+            llama_upstream_server=os.environ.get("LLM_UPSTREAM_SERVER", "").strip(),
             models_dir=_path("BONSAI_MODELS_DIR", REPO_ROOT / "tools" / "models"),
             model_override=os.environ.get("BONSAI_MODEL", "").strip(),
             ctx=_int("BONSAI_CTX", 8192, 1024, 32768),
