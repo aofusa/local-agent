@@ -24,6 +24,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from furry_agent.ja_text import cp932_kanji_words
+
 STATUSES = ("supported", "partial", "contradicted", "unsupported", "opinion")
 KEEP = ("supported", "partial")
 DROP = ("contradicted", "unsupported")
@@ -131,11 +133,11 @@ def numbers(text: str) -> set[str]:
 
 
 def names(text: str) -> set[str]:
-    """Proper-noun-like tokens: ASCII words of 3+ characters (product names, people, places in Latin letters)
-    and katakana runs of 3+ characters."""
+    """Proper-noun-like tokens: ASCII words of 3+ characters, katakana runs of 3+ characters,
+    and CP932 (Shift_JIS) kanji compounds of 2+ characters."""
     text = unicodedata.normalize("NFKC", text or "")
     words = {w.lower().strip(".-") for w in _ASCII_WORD.findall(text)}
-    return {w for w in words if w not in _STOP and len(w) >= 3} | set(_KATAKANA.findall(text))
+    return {w for w in words if w not in _STOP and len(w) >= 3} | set(_KATAKANA.findall(text)) | cp932_kanji_words(text)
 
 
 def anchors(text: str) -> set[str]:
@@ -246,8 +248,6 @@ def gate(claim: dict, by_id: dict[str, dict]) -> tuple[str, str]:
     if not verbatim and not anchored:
         return "unsupported", "出典の語句・数値が主張に無い"
     if status == "supported":
-        if not claim_anchors and not verbatim:
-            return "partial", "固有名詞も数値も無い"
         if not any(c.get("verified") for c in cited):
             return "partial", "引用を原文で確認できないカード"
     return status, ""
