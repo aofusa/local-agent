@@ -18,6 +18,7 @@
 | Qwen4-35B-A3B Abliterated（`Abiray` GSQ-RCO Q3_K_XXS + `ngram-IQ4_NL` + `mmproj-BF16`） | 選べる推論モデル（**最有力推奨**）。MoE（総 35B / 活性約 3B）+ 10.73 GB N-gram テーブルを SSD オンデマンド読み込み（`--lazy-mode on`） | 2026-12 評価で採用。Apache-2.0、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **9.78 tok/s**（Qwen3.8 比 5.4〜6.9 倍）、Mac M4 で **23.99〜24.10 tok/s**（同 3.8 倍）を Vision 有効のまま達成し、全タスク・セキュリティ検証に合格 |
 | Muse-Glimmer-1.5-30B Uncensored（`unsloth` `UD-Q4_K_XL` + `AtomicChat` LoRA + `ggml-org` DFlash-2 `Q4_0` + `mmproj-Q8_0`） | 選べる推論モデル（**精度優先・64k 文脈**）。Meta QAT 4-bit グリッド（一致率 99.90%）を保持したまま 8.6 MB 無検閲 LoRA と `q8_0` KV 量子化を併用 | 2026-12 精度優先最適化で `IQ3_S`（92.06%）から更新。Apache-2.0、公式 `chat_template` とバイト一致・EOF 余剰バイト 0・SHA-256 照合済み。Ally X で **5.27〜6.27 tok/s**（`IQ3_S` 比 2.2 倍高速化）、Mac M4 で **4.03〜6.19 tok/s**、65,536 文脈・公式サンプリング（`temp=1.0 / top_p=0.95 / top_k=64`）・`reasoning_effort=medium` で全タスク・Gate 4 に合格 |
 | Ternary-Bonsai-2.5-27B abliterated（PTQ1_0、AtomicChat） | 選べる推論モデル（v0.12.0 は Bonsai 2、v0.14.1 で Bonsai 2.5 に更新）。検索の代理リーダーと同じファイル | 利用者の指定。リポジトリ名は `Uncensored` だが中身は Layer 27〜44 の 36 行列に対する residual-projection 重み abliteration（Apache-2.0）。思考を表示しないモデルとして扱い、Qwen と同じく context 32768 で使う |
+| Gemma 4 E4B heretic（SC117、QAT UD-Q4_K_XL、mmproj 付き） | 選べる推論モデル（軽量・画像が速い）。既定は変えない | 2026-12-25 に検閲解除版 4 種と公式版を比べて選んだ（[audio-input-design.md](audio-input-design.md) §3.4）。Mac M4 で画像 1 枚に 0.4〜1.7 秒 |
 
 ### 別ホストの推論モデル（v0.13.0）
 
@@ -172,6 +173,19 @@
       主張の抽出 183 秒、突き合わせ 84 秒、統合 76 秒、監査 64 秒。支持された主張 7 件、監査で削除した文はなし。
 - 再検証のとき一度メモリ不足で止まった。原因は Windows ではなく、開発環境の常駐シェルのメモリ監視と、`docker desktop stop` のあとも WSL の VM が約 0.8GB を持っていたことだった。別のシェルで実行すると、7GB の Ternary-Bonsai-2-27B の読み込み中でも空きは最小 4.7GB あった。
 - macOS の確認機では、ディスクの都合で Qwen3-1.7B-heretic（ルータ・フィルタ・reader）と Bonsai 2 27B abliterated（計画・統合。v0.14.2 から Bonsai 2.5 27B abliterated）だけを入れた。順位の予備が働き、検索から主張の突き合わせまで完了した。
+
+## 音声のモデル（チャットタブ）
+
+| 役割 | モデル | 評価（Mac M4） |
+|---|---|---|
+| 聞き分け | CED-base int8（ONNX、87MB、CPU、使うときだけの子プロセス） | 283 秒の音声に約 2 秒、メモリ約 260MB |
+| 文字起こし | Qwen3-ASR 1.7B Q8_0（ルータの節、2.5GB） | 日本語 40 件の CER 6.8%、283 秒に約 30 秒 |
+
+実装後に 112 件（日本語の朗読、合成音声、環境音 54 件、雑音を混ぜた音声など）を最後まで通した結果: 言葉の見落とし 0、言葉の無い 57 件のうち誤って文字が出たのは 1 件（笑い声）、朗読 40 件で誤って出た背景音は 0、雑音を混ぜた 10 件のうち 7 件で背景音が出た（掃除機 2 件と小さい電車の音は出ない）。
+
+- `hints` を付けると、雨の中の 1 秒の発言を 30 秒の区間で渡したとき「言葉なし」と返した。前後の余白を 10 秒から 5 秒に縮め、空のときは `hints` なしで 1 回だけ聞き直す。
+- 話しているあいだの CED-base は、雑音の無い録音でも `Clicking` を最大 0.84、`Typing` を 0.58、`Silence` を 0.67 で出す。その種類は使わず、ほかは 0.25 以上だけを使う。
+- 採らなかった方式（Gemma での聞き分けなど）と比較は [audio-input-design.md](audio-input-design.md) §3。実際の録音と Ally X（Vulkan）では測っていない。
 
 ## 画像モデル
 

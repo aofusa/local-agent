@@ -48,6 +48,9 @@
 | 動画モデルの一覧で「使えません: ComfyUI にファイルがありません: Wan2.2-…gguf」 | `.\scripts\setup-video-models.ps1`（ほかのモデルは `-Ids <id>`）を実行して ComfyUI を再起動 |
 | 動画で「LoRA が ComfyUI に見つかりません: Furry Enhancer …」 | ケモノ向けの LoRA（Furry Enhancer の Wan 2.2 V3、I2V の High / Low）を Civitai から入手して `Documents\ComfyUI\models\loras` か `tools\comfyui\models\loras` に置き、`setup-video-models.ps1` を実行する。使わないなら `config/host_models.json` のそのモデルの `loras` を空にする |
 | 動画タブで「動かしたい画像を 1 枚添付してください」/「添付できる画像は 1 枚だけです」 | 開始画像を 1 枚だけ付けて送る。画像タブで作った画像は、その下の「この画像を動画にする」で渡せる |
+| 「音声のモデルがありません」 | `scripts\setup-audio-models.ps1`（macOS は `.sh`）を実行し、LLM ルータと LangGraph を再起動する |
+| 「前のモデルをメモリから外せませんでした」 | ほかの要求がルータで処理中。終わってから送り直す。続くときは LLM ルータを再起動する |
+| 「…は画像に対応していません」 | 送信ボタンの横で、画像に対応する推論モデルを選ぶ |
 | 動画が真っ黒になる / ほとんど動かない | ケモノ向けの LoRA が合っていない。`config/host_models.json` の `loras.high` を空にする（High に当てると黒くなる版がある）か強度を下げる。lightx2v の 4 ステップは動きが遅めになりがち |
 | 動画がとても遅い・途中で止まる（ページング） | 他のアプリ（ブラウザ、ゲーム、Docker Desktop の WSL など）を閉じる。`.env` の `VIDEO_MAX_PIXELS` か `VIDEO_SECONDS` を下げ、Q3_K_M のモデルを使う（[configuration.md › 動画タブの調整](configuration.md#動画タブの調整video_v0140)） |
 | 動画で「… 秒間進捗がありません」 | 1 ステップや VAE のデコードが `AGENT_IDLE_TIMEOUT_S` より長くかかった。`VIDEO_MAX_PIXELS` / `VIDEO_SECONDS` を下げるか、`AGENT_IDLE_TIMEOUT_S` を増やす。ComfyUI で完了していれば、動画タブで `再取得 <prompt_id>` と送ると受け取れる |

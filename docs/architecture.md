@@ -11,7 +11,7 @@ docs/*-design.md, *-work-instruction.md  機能ごとの設計と実装記録
 langgraph.json                        graphs.agent（= image）-> graph.py:graph、graphs.chat -> chat_graph.py:graph、graphs.video -> video_graph.py:graph、http.app -> coder_app.py:app（/coder/turn、/models、/media/video）
 src/furry_agent/video_graph.py        動画タブのグラフ（ingest → plan → submit → await_prompt → await_video）。開始画像 1 枚と指示から Wan 2.2 I2V の動画
 src/furry_agent/video_plan.py         動画の大きさ（開始画像の縦横比、VIDEO_MAX_PIXELS）・長さ（4k+1 フレーム）・端末の設定（VIDEO_*）。純粋関数
-src/furry_agent/media_api.py          GET /media/video/<UUID>.mp4（outputs/video の動画を配信。Range 対応、?download=1 で保存）
+src/furry_agent/media_api.py          GET /media/video/<UUID>.mp4（outputs/video の動画を配信。Range 対応、?download=1 で保存）と、チャットの音声の受け取りと配信（/media/audio）
 workflows/wan22/i2v.api.json          Wan 2.2 I2V A14B のテンプレート。workflows/maps/wan22.json がスロット（1 つのスロットが High と Low の両方を指すことがある）
 prompts/system_video_i2v.txt          動画の動きの説明（ケモノに特化。{"positive","negative"} の JSON）。system_vision_video.txt は開始画像の説明
 scripts/setup-video-models.ps1        ComfyUI-GGUF、動画モデル（Wan 2.2 の GGUF、umT5、VAE、lightx2v の LoRA）の取得、ケモノ向け LoRA の取り込み
@@ -40,6 +40,11 @@ src/furry_agent/planner.py            役割推定（ルール）、テンプレ
 src/furry_agent/templates.py          テンプレートの読み込み、ノードマップ経由の注入、LoRA の挿入
 src/furry_agent/comfy_client.py       ComfyUI HTTP / WebSocket クライアント
 src/furry_agent/media.py              添付画像の取り出しと検証（役割・強度は block の metadata）
+src/furry_agent/chat_media.py         チャットの添付（画像の縮小、音声の文の渡し方）
+src/furry_agent/audio_input.py        音声を文にする（聞き分け → 文字起こし → まとめ）
+src/furry_agent/audio_worker.py       1 回ごとに起動する子プロセス（PyAV で 16kHz に変換、CED-base）
+src/furry_agent/audio_labels.py       音の種類 527 種の日本語名
+scripts/setup-audio-models.ps1 / .sh  音声のモデルと Gemma 4 E4B の取得、プリセットへの追記
 comfyui_nodes/furry_ja/               ComfyUI カスタムノード（eject / split / ckpt / Chroma 用 ckpt / image-after / release）。llm_state.py がルータの状態確認
 src/furry_agent/families.py           モデル系統の名前（sdxl / flux / krea2 / anima）と系統ごとの参照画像の可否
 src/furry_agent/model_catalog.py      config/host_models.json の読み込み・検証、id の解決、使えるかの判定
@@ -150,7 +155,7 @@ LLM の部分（`llm_backend`、`llm_backend_vision`、`user_prompt`、`ref_imag
   添付は画像 4 枚までに制限します。metadata を送れないクライアントは、run の `configurable.references = [{"index": 1, "role": "style", "strength": 0.6}]` でも指定できます。
 - 確認カード: 役割の確認は agent-chat-ui 在庫の HITL 表示（承認 / 編集 / 却下）をそのまま使います。
 - タブ: 画面上部の「画像」「チャット」で、接続するグラフ（`agent` / `chat`）を切り替えます（`components/thread/mode-tabs.tsx`、配置は `thread/index.tsx`）。
-  履歴はグラフごとに分かれ、タブごとに最後のスレッドを覚えます。チャットタブでは添付ボタンを隠します。
+  履歴はグラフごとに分かれ、タブごとに最後のスレッドを覚えます。チャットタブの添付は音声 1 本と、選択中のモデルが画像に対応していれば画像 4 枚までです（音声は選んだ時点で `POST /media/audio` へ送り、メッセージには URL を載せます。聞き取った内容は `additional_kwargs.audio_trace` を `messages/audio-trace.tsx` が表示します）。
 - 検索痕跡: チャットタブの応答の `additional_kwargs.search_trace` を、折りたたみの一覧として描画します（`messages/search-trace.tsx`、`ai.tsx`）。
   思考モードではラウンド、下位問いと状態、採用 / 不採用のカードと理由、停止理由、読んだページ数と経過秒も出します。
 - 応答モード: チャットタブの入力欄に「自動 / 速い / 思考」を置き、送信ごとに `config.configurable.mode`（`auto` / `fast` / `think`）として送ります（`mode-tabs.tsx` の `ChatModeSwitch`、配置は `thread/index.tsx`）。選択はブラウザの localStorage に覚えます。

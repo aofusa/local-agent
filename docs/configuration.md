@@ -65,8 +65,24 @@
 |---|---|---|---|---|---|---|
 | `qwen3.8-27b-abliterated` | Qwen 3.8 27B abliterated | `config/llm_model.json`（IQ3_M、mmproj あり）。macOS は MLX 4bit 版（`setup-mlx.sh`）も可 | 32768 | あり | temp 0.4、repeat-penalty 1.1（v0.11 と同じ。タグの JSON を閉じさせるため） | 公式の推奨（思考なし: temp 0.7、top-p 0.8、top-k 20、presence-penalty 1.5）より低い温度は、タグ生成の安定を優先して v0.11 の値を保った |
 | `bonsai-2.5-27b-abliterated` | Bonsai 2.5 27B abliterated | `config/search_models.json` の同じ id（PTQ1_0、6.0GB。検索の代理リーダーと同じファイル） | 32768 | なし（思考モードでも本文だけ） | temp 0.7、top-p 0.8、top-k 20、min-p 0.0、presence-penalty 1.5、repeat-penalty 1.0、GPU にすべての層 | [Ternary Bonsai 2.5 27B の推奨](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)（思考なし: temperature 0.7、top_p 0.8、top_k 20、min_p 0.0、presence_penalty 1.5、repetition_penalty 1.0） |
+| `gemma-4-e4b-heretic` | Gemma 4 E4B heretic | `downloads`（QAT UD-Q4_K_XL 4.3GB、mmproj BF16 1.0GB）。`setup-audio-models` が入れる | 32768 | あり | temp 1.0、top-p 0.95、top-k 64、GPU にすべての層 | Gemma 4 の公式の推奨値。選定は [audio-input-design.md](audio-input-design.md) §3.4 |
 
 画像のタグ生成（ComfyUI のワークフロー）は、選んだ推論モデルによらずルータの `LLM_MODEL` を使います。
+
+任意のキー `image_side`（既定 768）は、チャットタブの画像をモデルへ渡す前に縮める長辺のピクセル数です。`vision` が true のモデルだけで使います。
+
+### 音声のモデル（`audio`）
+
+チャットタブの音声ファイル（[audio-input-design.md](audio-input-design.md)）に使います。`scripts/setup-audio-models` がファイルを取得し、ルータのプリセットに節を足します（ほかの節は変えません）。`.env` の設定はありません。
+
+| キー | 既定 | 内容 |
+|---|---|---|
+| `asr` の `id` | `qwen3-asr-1.7b` | 文字起こしのモデル。ルータの節になりますが、推論モデルとしては選べません |
+| `tagger` の `file` / `labels` | `ced-base.int8.onnx` / `ced-labels.csv` | 聞き分けのモデルと種類の一覧（`BONSAI_MODELS_DIR` の `audio/`） |
+| `asr` の `hints` | LangGraph、ComfyUI、cirka | 文字起こしに渡す固有名詞など |
+| `speech_threshold` | 0.10 | この確率以上の区間を文字起こしに渡す |
+| `window_seconds` | 10 | 聞き分けの単位（秒） |
+| `max_seconds` / `max_mb` | 1200 / 100 | 1 ファイルの上限。超えたら断る |
 
 ### 別ホストの推論モデル（`endpoint`、v0.13.0）
 

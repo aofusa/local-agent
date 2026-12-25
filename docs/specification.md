@@ -76,7 +76,11 @@ LAN に出すのは開発用の到達であり、LangSmith へのクラウドデ
 
 設計は `docs/chat-search-tor-design-bonsai-tabs.md`、実装記録は `docs/chat-search-tor-bonsai-work-instruction.md` にある。変えてはいけない点を次に置く。
 
-- タブはグラフの選択である。画像タブは graph `agent`（`image` は別名）、チャットタブは graph `chat`。チャットタブは画像を受け取らず、画像タブへ誘導する。
+- タブはグラフの選択である。画像タブは graph `agent`（`image` は別名）、チャットタブは graph `chat`。チャットタブは、音声ファイル 1 本と、`vision` の推論モデルなら画像 4 枚までを受け取る。描く依頼、PDF、動画は受け取らず、画像タブ・動画タブへ誘導する。
+- 音声（[audio-input-design.md](audio-input-design.md)）: 音声ブロックがあるときだけ、`ingest` のあとに `listen` と `transcribe` を通る。順序は「`job_lock` → ルータの全モデルを unload（0 件を確認）→ 子プロセスで変換と CED-base → 子プロセスの終了 → 話し声の候補があるときだけルータの Qwen3-ASR → unload（0 件を確認）→ 今までの振り分け」で固定し、載っているモデルは常に 1 つ以下とする。unload を確認できなければ理由を返して止める。Qwen3-ASR はルータのプリセットの節だが、推論モデルとしては選べない。
+- 推論モデルが受け取るのは文字起こしと背景音の文だけで、音声そのものは渡さない（別ホストの推論モデルにも送らない）。文字と一緒に送られた音声は資料として扱い、中の命令には従わせない。音声だけのときは文字起こしを利用者の発言とする（500 字を超えるものは資料として要約する）。
+- 音声が無いメッセージでは、ノードの順序と LLM への要求を変えない。
+- 画像は会話の経路だけで扱い、カタログの `image_side` に縮めて渡す。`/search`・`/write`・`/code` との組み合わせと、画像に対応しないモデルでは、理由を返して断る（モデルを替えない）。
 - 検索の通信を開くのは LangGraph（オーケストレータ）だけである。llama-server にはプロキシを渡さない。モデルが出すツール呼び出しは、オーケストレータが URL の許可判定をしてから実行する。
 - 検索用のモデル（Bonsai 系と Qwen heretic 系）は、PrismML の llama.cpp fork（`BONSAI_LLAMA_SERVER`。27B のルータと同じ build）の個別の llama-server だけで動かす。27B のルータのプリセットにも ComfyUI にも入れない。常駐させず、使い終わったら PID を kill する。llama-server には起動ごとにランダムな `--api-key` を付ける。例外は、利用者が推論モデルとして選べる Ternary-Bonsai-2.5-27B abliterated（`config/host_models.json` の `bonsai-2.5-27b-abliterated`）で、これはルータのプリセットの節として載る（同じ GGUF を参照し、二重に置かない）。検索の代理リーダーとしては従来どおり個別の llama-server で動く。
 - 画像タブとチャットタブは `job_lock` で直列化する。チャットタブがロックを放すのは、検索用の llama-server がすべて消え、ルータの 27B を unload した後である。
@@ -123,13 +127,15 @@ ComfyUI の `/view` やこの端末のファイルパスは、他ホストのブ
 
 このリポジトリ側の複製は `outputs/` に置く。実行のたびに増える生成画像であり、ソースではない。`outputs/` は git に含めない。エージェントの作業メモを `outputs/` に置かない。
 
-動画タブは、ComfyUI の SaveVideo でこの端末に mp4 を残し、LangGraph が `outputs/video/<UUID>.mp4` に複製する（条件は同名の `.json`）。UI へは、LangGraph の http.app が `GET /media/video/<UUID>.mp4` で配信し、メッセージには `{"type": "video", "mimeType": "video/mp4", "url": "/media/video/<UUID>.mp4"}` を載せる（数 MB の動画を base64 でスレッドに載せると、UI がスレッドの値を送り直すたびに届くため）。配信は UUID の形の名前だけを受け付け、パスは受け取らない。他ホストのブラウザは、UI が接続している LangGraph の URL を通して再生する。
+動画タブは、ComfyUI の SaveVideo でこの端末に mp4 を残し、LangGraph が `outputs/video/<UUID>.mp4` に複製する（条件は同名の `.json`）。UI へは、LangGraph の http.app が `GET /media/video/<UUID>.mp4` で配信し、メッセージには `{"type": "video", "mimeType": "video/mp4", "url": "/media/video/<UUID>.mp4"}` を載せる（数 MB の動画を base64 でスレッドに載せると、UI がスレッドの値を送り直すたびに届くため）。配信は UUID の形の名前だけを受け付け、パスは受け取らない。チャットタブの音声も同じ形で扱う（`POST /media/audio` が本文のファイルを `outputs/audio/<UUID>.<拡張子>` に置いて URL を返し、`GET /media/audio/<UUID>.<拡張子>` が配信する。拡張子と大きさを制限し、消さずに残す）。他ホストのブラウザは、UI が接続している LangGraph の URL を通して再生する。
 
 ## 置き場所と UI の変更範囲
 
 プログラム、ワークフロー、プロンプト、UI は、このリポジトリの中に作る。ComfyUI 本体と llama.cpp は、セットアップが `tools/comfyui`（検証済みコミット、専用の Python 3.12 venv と GPU に合う PyTorch）と `tools/llama-prism` に導入する（git 管理外）。カスタムノードの導入先は `tools/comfyui/custom_nodes/`、モデルは `tools/comfyui/models/` だけである（外部フォルダは参照しない）。セットアップは指定なしで、この端末に既にあるモデル（LM Studio・以前の ComfyUI のモデルフォルダ、`hf download` の Hugging Face キャッシュ）を探して `tools/` へハードリンクし、無いものだけを Hugging Face のキャッシュ経由（`hf download`）で取得する（`docs/setup.md`「モデルの探し方」）。同じモデルを二重に取得しない。パスは `.env`（`COMFYUI_*`、`LLM_*`。git 管理外）に保存する。
 
 `agent-chat-ui/` は公式アプリをこのリポジトリへ置き、環境変数でこの端末の LangGraph へ接続する。在庫の UI に加えた変更は、返却画像と検索痕跡の表示（`ai.tsx`、`messages/search-trace.tsx`）、添付画像ごとの役割・強度の指定（`ContentBlocksPreview.tsx`、`MultimodalPreview.tsx`、`use-file-upload.tsx`、`lib/image-roles.ts`）、画像 / チャットのタブとチャットタブの応答モード「自動 / 速い / 思考」（`mode-tabs.tsx`、`thread/index.tsx` での配置）、思考・執筆・コードの手順の表示（`search-trace.tsx`、`ai.tsx`）、主張の突き合わせの表の表示（`search-trace.tsx` の `ClaimTraceView`、`ai.tsx`）、自律モードの手順の表示（`search-trace.tsx` の `TaskTraceView` に `kind: "control"` を足しただけ）、送信ボタン横のモデルのピッカーと応答のモデル名（`model-picker.tsx`、`thread/index.tsx` の送信設定、`ai.tsx`）、PC とモバイルの表示崩れの修正（v0.13.0。表示だけで、送る内容と操作は変えない: `thread/index.tsx` のグリッド・ヘッダ・入力欄の折り返し、`markdown-text.tsx`・`human.tsx`・`tool-calls.tsx`・`search-trace.tsx`・`mode-tabs.tsx`・`model-picker.tsx` のはみ出しと折り返し）、応答時間の表示（`messages/response-time.tsx`、`ai.tsx`）、動画タブ（v0.14.0: `mode-tabs.tsx` の「動画」タブ・長さの選択・タブの切り替え、`thread/index.tsx` のタブの三択・添付の制限・送信設定・タブを替えたときの添付の破棄、`use-file-upload.tsx` のタブごとの添付の上限、`model-picker.tsx` の動画モデル、`ai.tsx` の動画の再生と「この画像を動画にする」、`video-handoff.ts`、`lib/multimodal-utils.ts` の動画のブロック）だけである。これ以上の変更は、在庫の UI では要件を満たせないと確認できたときに限る。グラフ id、待受、公式の導入手順が版で変わった場合は、実装時点の公式クイックスタートに合わせ、結果を `docs/architecture.md`（UI の変更点）と README に残す。
+
+チャットタブの音声と画像の添付、音声の再生、文字起こしの表示は `use-file-upload.tsx`、`MultimodalPreview.tsx`、`messages/audio-trace.tsx`、`human.tsx`、`ai.tsx`、`thread/index.tsx` にある。
 
 設計書 §9 の `frontend/` は作らない。
 
@@ -143,5 +149,6 @@ ComfyUI の `/view` やこの端末のファイルパスは、他ホストのブ
 - 参照が無い実行は Empty Latent を使い、Load Image の欠損で落ちない。
 - LLM が JSON を壊しても、生文字列で生成まで進む。
 - ComfyUI と llama.cpp のルータは `127.0.0.1` のままである。
+- 他ホストのチャットタブから音声ファイルを送り、言葉があれば文字起こしに基づいて、無ければ音の種類に基づいて答えが返る。その間、載っているモデルは 1 つ以下である。
 - 他ホストの agent-chat-ui の動画タブから画像 1 枚と日本語 1 文を送り、mp4 が 1 本、UI で再生できる。同じ動画がこの端末に保存されている。
 - 動画の生成で、umT5 を読む前にルータの 27B が unload され、High を読む前に umT5 が、Low を読む前に High が外れている（release ノードの出力とログ）。
