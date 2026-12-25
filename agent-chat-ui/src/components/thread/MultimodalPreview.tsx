@@ -1,15 +1,79 @@
 import React from "react";
-import { File, X as XIcon } from "lucide-react";
+import { AudioLines, File, X as XIcon } from "lucide-react";
 import { ContentBlock } from "@langchain/core/messages";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import { roleLabel } from "@/lib/image-roles";
+import { isAudioBlock, resolveHostUrl } from "@/lib/multimodal-utils";
+import { useStreamContext } from "@/providers/Stream";
+
 export interface MultimodalPreviewProps {
   block: ContentBlock.Multimodal.Data;
   removable?: boolean;
   onRemove?: () => void;
   className?: string;
   size?: "sm" | "md" | "lg";
+}
+
+// local-agent: an audio file of the chat tab, played from the host that keeps it.
+function AudioAttachment({
+  url,
+  name,
+  onRemove,
+  className,
+}: {
+  url: string;
+  name: string;
+  onRemove?: () => void;
+  className?: string;
+}) {
+  const { apiUrl } = useStreamContext();
+  const [failed, setFailed] = React.useState(false);
+  let src = url;
+  try {
+    src = resolveHostUrl(url, apiUrl);
+  } catch {
+    // an unusable API URL: the element reports the failure below
+  }
+  return (
+    <div
+      className={cn(
+        "flex w-72 max-w-full min-w-0 flex-col gap-1 rounded-md border bg-gray-100 px-3 py-2",
+        className,
+      )}
+    >
+      <div className="flex items-start gap-2 text-sm text-gray-800">
+        <AudioLines className="mt-0.5 size-4 shrink-0 text-teal-700" />
+        <span className="min-w-0 flex-1 text-left [overflow-wrap:anywhere]">
+          {name}
+        </span>
+        {onRemove && (
+          <button
+            type="button"
+            className="rounded-full bg-gray-200 p-1 text-teal-700 hover:bg-gray-300"
+            onClick={onRemove}
+            aria-label="Remove audio"
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      {failed ? (
+        <p className="text-left text-xs text-gray-500">
+          この音声は再生できません（ブラウザが対応していない形式か、outputs/audio
+          から消されています）
+        </p>
+      ) : (
+        <audio
+          controls
+          preload="metadata"
+          src={src}
+          onError={() => setFailed(true)}
+          className="h-9 w-full"
+        />
+      )}
+    </div>
+  );
 }
 
 export const MultimodalPreview: React.FC<MultimodalPreviewProps> = ({
@@ -19,6 +83,17 @@ export const MultimodalPreview: React.FC<MultimodalPreviewProps> = ({
   className,
   size = "md",
 }) => {
+  if (isAudioBlock(block)) {
+    return (
+      <AudioAttachment
+        url={block.url}
+        name={String(block.metadata?.name || "音声")}
+        onRemove={removable ? onRemove : undefined}
+        className={className}
+      />
+    );
+  }
+
   // Image block
   if (
     block.type === "image" &&

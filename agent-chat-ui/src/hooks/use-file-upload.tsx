@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, ChangeEvent } from "react";
 import { toast } from "sonner";
 import { ContentBlock } from "@langchain/core/messages";
-import { fileToContentBlock } from "@/lib/multimodal-utils";
+import { fileToContentBlock, uploadAudio } from "@/lib/multimodal-utils";
 import { MAX_IMAGES } from "@/lib/image-roles";
 
 export const SUPPORTED_FILE_TYPES = [
@@ -12,28 +12,43 @@ export const SUPPORTED_FILE_TYPES = [
   "application/pdf",
 ];
 
+// local-agent: audio files of the chat tab (docs/audio-input-design.md §5.4). They are stored on the host at once and the
+// block carries only the URL.
+export interface AudioUploadOptions {
+  apiUrl: string;
+  available: boolean;
+  reason: string;
+  maxMb?: number;
+  extensions: string[];
+}
+
 interface UseFileUploadOptions {
   initialBlocks?: ContentBlock.Multimodal.Data[];
   // local-agent: what the active tab's graph takes (image tab: 4 images and PDFs, video tab: 1 image, chat tab:
-  // nothing). Read through a ref, so the window-wide drop and paste handlers always use the current tab's limits.
+  // audio, and 4 images when the picked model sees them). Read through a ref, so the window-wide drop and paste handlers always use the current tab's limits.
   maxImages?: number;
   allowPdf?: boolean;
+  noImageReason?: string;
+  audio?: AudioUploadOptions | null;
 }
 
 export function useFileUpload({
   initialBlocks = [],
   maxImages = MAX_IMAGES,
   allowPdf = true,
+  noImageReason = "このタブでは画像を添付できません（画像タブか動画タブで添付してください）。",
+  audio = null,
 }: UseFileUploadOptions = {}) {
   const [contentBlocks, setContentBlocks] =
     useState<ContentBlock.Multimodal.Data[]>(initialBlocks);
   const dropRef = useRef<HTMLDivElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const dragCounter = useRef(0);
-  const limits = useRef({ maxImages, allowPdf });
+  const [uploading, setUploading] = useState(0);
+  const limits = useRef({ maxImages, allowPdf, noImageReason, audio });
   useEffect(() => {
-    limits.current = { maxImages, allowPdf };
-  }, [maxImages, allowPdf]);
+    limits.current = { maxImages, allowPdf, noImageReason, audio };
+  }, [maxImages, allowPdf, noImageReason, audio]);
 
   // The graph accepts at most maxImages images per message.
   const addBlocks = (newBlocks: ContentBlock.Multimodal.Data[]) => {
@@ -50,7 +65,7 @@ export function useFileUpload({
       if (incoming.length > room) {
         toast.error(
           max === 0
-            ? "このタブでは画像を添付できません（画像タブか動画タブで添付してください）。"
+            ? limits.current.noImageReason
             : `画像は 1 メッセージ ${max} 枚までです。${incoming.length - room} 枚は追加しませんでした。`,
         );
       }
@@ -93,15 +108,56 @@ export function useFileUpload({
     return false;
   };
 
-  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-    const fileArray = Array.from(files);
-    const validFiles = fileArray.filter((file) =>
-      SUPPORTED_FILE_TYPES.includes(file.type),
+  const isAudio = (file: File) => {
+    if (SUPPORTED_FILE_TYPES.includes(file.type)) return false;
+    const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+    return (
+      file.type.startsWith("audio/") ||
+      !!limits.current.audio?.extensions.includes(extension)
     );
-    const invalidFiles = fileArray.filter(
-      (file) => !SUPPORTED_FILE_TYPES.includes(file.type),
+  };
+
+  // One recording per message: a new one replaces the one that is attached.
+  const addAudio = async (files: File[]) => {
+    const { audio: host } = limits.current;
+    if (!host) {
+      toast.error("音声はチャットタブで添付してください。");
+      return;
+    }
+    if (!host.available) {
+      toast.error(host.reason || "このホストは音声を扱えません。");
+      return;
+    }
+    if (files.length > 1)
+      toast.error(
+        "音声は 1 メッセージに 1 本までです。最初の 1 本を添付します。",
+      );
+    const file = files[0];
+    if (host.maxMb && file.size > host.maxMb * 1024 * 1024) {
+      toast.error(`音声ファイルが大きすぎます（${host.maxMb} MB まで）。`);
+      return;
+    }
+    setUploading((n) => n + 1);
+    try {
+      const block = await uploadAudio(file, host.apiUrl);
+      if (!limits.current.audio) return; // the tab was switched meanwhile
+      setContentBlocks((prev) => [
+        ...prev.filter((b) => b.type !== "audio"),
+        block as ContentBlock.Multimodal.Data,
+      ]);
+    } catch (error) {
+      toast.error(`音声を送れませんでした: ${(error as Error).message}`);
+    } finally {
+      setUploading((n) => n - 1);
+    }
+  };
+
+  /** Files from the button, a drop or a paste. */
+  const addFiles = async (files: File[]) => {
+    const audioFiles = files.filter(isAudio);
+    const others = files.filter((file) => !audioFiles.includes(file));
+    const validFiles = others.filter((file) =>
+      SUPPORTED_FILE_TYPES.includes(file.type),
     );
     const duplicateFiles = validFiles.filter((file) =>
       isDuplicate(file, contentBlocks),
@@ -109,10 +165,11 @@ export function useFileUpload({
     const uniqueFiles = validFiles.filter(
       (file) => !isDuplicate(file, contentBlocks),
     );
-
-    if (invalidFiles.length > 0) {
+    if (validFiles.length < others.length) {
       toast.error(
-        "You have uploaded invalid file type. Please upload a JPEG, PNG, GIF, WEBP image or a PDF.",
+        limits.current.audio
+          ? "対応していない形式です。音声か、JPEG / PNG / GIF / WEBP の画像を添付してください。"
+          : "You have uploaded invalid file type. Please upload a JPEG, PNG, GIF, WEBP image or a PDF.",
       );
     }
     if (duplicateFiles.length > 0) {
@@ -120,12 +177,15 @@ export function useFileUpload({
         `Duplicate file(s) detected: ${duplicateFiles.map((f) => f.name).join(", ")}. Each file can only be uploaded once per message.`,
       );
     }
+    if (uniqueFiles.length > 0)
+      addBlocks(await Promise.all(uniqueFiles.map(fileToContentBlock)));
+    if (audioFiles.length > 0) await addAudio(audioFiles);
+  };
 
-    const newBlocks = uniqueFiles.length
-      ? await Promise.all(uniqueFiles.map(fileToContentBlock))
-      : [];
-    addBlocks(newBlocks);
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
+    if (files.length > 0) await addFiles(files);
   };
 
   // Drag and drop handlers
@@ -157,34 +217,7 @@ export function useFileUpload({
       if (!e.dataTransfer) return;
 
       const files = Array.from(e.dataTransfer.files);
-      const validFiles = files.filter((file) =>
-        SUPPORTED_FILE_TYPES.includes(file.type),
-      );
-      const invalidFiles = files.filter(
-        (file) => !SUPPORTED_FILE_TYPES.includes(file.type),
-      );
-      const duplicateFiles = validFiles.filter((file) =>
-        isDuplicate(file, contentBlocks),
-      );
-      const uniqueFiles = validFiles.filter(
-        (file) => !isDuplicate(file, contentBlocks),
-      );
-
-      if (invalidFiles.length > 0) {
-        toast.error(
-          "You have uploaded invalid file type. Please upload a JPEG, PNG, GIF, WEBP image or a PDF.",
-        );
-      }
-      if (duplicateFiles.length > 0) {
-        toast.error(
-          `Duplicate file(s) detected: ${duplicateFiles.map((f) => f.name).join(", ")}. Each file can only be uploaded once per message.`,
-        );
-      }
-
-      const newBlocks = uniqueFiles.length
-        ? await Promise.all(uniqueFiles.map(fileToContentBlock))
-        : [];
-      addBlocks(newBlocks);
+      if (files.length > 0) await addFiles(files);
     };
     const handleWindowDragEnd = (e: DragEvent) => {
       dragCounter.current = 0;
@@ -263,47 +296,7 @@ export function useFileUpload({
       return;
     }
     e.preventDefault();
-    const validFiles = files.filter((file) =>
-      SUPPORTED_FILE_TYPES.includes(file.type),
-    );
-    const invalidFiles = files.filter(
-      (file) => !SUPPORTED_FILE_TYPES.includes(file.type),
-    );
-    const isDuplicate = (file: File) => {
-      if (file.type === "application/pdf") {
-        return contentBlocks.some(
-          (b) =>
-            b.type === "file" &&
-            b.mimeType === "application/pdf" &&
-            b.metadata?.filename === file.name,
-        );
-      }
-      if (SUPPORTED_FILE_TYPES.includes(file.type)) {
-        return contentBlocks.some(
-          (b) =>
-            b.type === "image" &&
-            b.metadata?.name === file.name &&
-            b.mimeType === file.type,
-        );
-      }
-      return false;
-    };
-    const duplicateFiles = validFiles.filter(isDuplicate);
-    const uniqueFiles = validFiles.filter((file) => !isDuplicate(file));
-    if (invalidFiles.length > 0) {
-      toast.error(
-        "You have pasted an invalid file type. Please paste a JPEG, PNG, GIF, WEBP image or a PDF.",
-      );
-    }
-    if (duplicateFiles.length > 0) {
-      toast.error(
-        `Duplicate file(s) detected: ${duplicateFiles.map((f) => f.name).join(", ")}. Each file can only be uploaded once per message.`,
-      );
-    }
-    if (uniqueFiles.length > 0) {
-      const newBlocks = await Promise.all(uniqueFiles.map(fileToContentBlock));
-      addBlocks(newBlocks);
-    }
+    await addFiles(files);
   };
 
   return {
@@ -316,5 +309,6 @@ export function useFileUpload({
     dragOver,
     handlePaste,
     updateBlockMetadata,
+    uploading: uploading > 0,
   };
 }

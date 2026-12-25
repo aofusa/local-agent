@@ -8,6 +8,7 @@ import { MarkdownText } from "../markdown-text";
 import { LoadExternalComponent } from "@langchain/langgraph-sdk/react-ui";
 import { cn } from "@/lib/utils";
 import { ModelInfoLine, isModelInfo } from "../model-picker";
+import { AudioTraceView, isAudioTrace } from "./audio-trace";
 import { ResponseTimeLine, isResponseTime } from "./response-time";
 import { ToolCalls, ToolResult } from "./tool-calls";
 import { MessageContentComplex } from "@langchain/core/messages";
@@ -344,6 +345,11 @@ export function AssistantMessage({
             {/* local-agent: the chat tab's thinking, folded and apart from the answer (think mode only) */}
             {isThinking(message?.additional_kwargs?.thinking) && (
               <ThinkingView thoughts={message.additional_kwargs.thinking} />
+            )}
+
+            {/* local-agent: what was heard in the attached recording (a wrong transcript explains a wrong answer) */}
+            {isAudioTrace(message?.additional_kwargs?.audio_trace) && (
+              <AudioTraceView trace={message.additional_kwargs.audio_trace} />
             )}
 
             {contentString.length > 0 && (

@@ -80,6 +80,51 @@ export function isVideoBlock(block: unknown): block is VideoBlock {
   );
 }
 
+// local-agent: an audio file of the chat tab. The host keeps the file (POST /media/audio) and the message carries only
+// its URL (docs/audio-input-design.md §5.2).
+export interface AudioBlock {
+  type: "audio";
+  mimeType: string;
+  url: string;
+  metadata?: { name?: string };
+}
+
+export function isAudioBlock(block: unknown): block is AudioBlock {
+  return (
+    typeof block === "object" &&
+    block !== null &&
+    (block as { type?: unknown }).type === "audio" &&
+    typeof (block as { url?: unknown }).url === "string"
+  );
+}
+
+/** Store an audio file on the host; throws with the host's reason. */
+export async function uploadAudio(
+  file: File,
+  apiUrl: string,
+): Promise<AudioBlock> {
+  const target = resolveHostUrl("/media/audio", apiUrl);
+  let response: Response;
+  try {
+    response = await fetch(`${target}?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  } catch {
+    throw new Error("ホストに接続できません");
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || typeof body?.url !== "string")
+    throw new Error(body?.error || `HTTP ${response.status}`);
+  return {
+    type: "audio",
+    mimeType: body.mimeType,
+    url: body.url,
+    metadata: { name: file.name },
+  };
+}
+
 /** A URL the host returned (e.g. "/media/video/<id>.mp4"), resolved under the LangGraph URL the UI talks to.
  * The API URL's own path is kept (a proxied "http://host/api" -> "http://host/api/media/..."). */
 export function resolveHostUrl(url: string, apiUrl: string): string {
