@@ -297,6 +297,30 @@ def _history(state: ChatState, turns: int, pictures: dict[str, list[str]] | None
     return out[-turns * 2:]
 
 
+def search_history_context(state: ChatState, max_turns: int = 4, max_chars: int = 1200) -> str:
+    """Compact summary of prior turns (excluding the current user message) for search routing/planning/critique."""
+    turns = _history(state, max_turns + 1)
+    if len(turns) <= 1:
+        return ""
+    prior = turns[:-1]
+    lines: list[str] = []
+    used = 0
+    for item in prior[-max_turns * 2:]:
+        role = "利用者" if item["role"] == "user" else "アシスタント"
+        content = item["content"]
+        if isinstance(content, list):
+            content = " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+        snippet = " ".join(str(content).split())[:260]
+        if not snippet:
+            continue
+        line = f"{role}: {snippet}"
+        if used + len(line) + 1 > max_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(lines)
+
+
 def _is_think(state: ChatState) -> bool:
     return state.get("mode") == THINK
 

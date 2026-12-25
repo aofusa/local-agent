@@ -39,12 +39,12 @@ def _server(config: RunnableConfig | None, settings: ChatSettings, selection: Se
                        params=selection.model.params, text_only=selection.model.text_only)
 
 
-def _search_client(config: RunnableConfig | None, settings: ChatSettings, tag: str):
+def _search_client(config: RunnableConfig | None, settings: ChatSettings, tag: str, *, allow_onion: bool = False):
     factory = _conf(config).get("search_factory")
     if factory:
         return factory(tag)
     return TorSearchClient(settings.tor_socks_url, settings.search_timeout_s, settings.search_max_results,
-                           0, isolation=tag)
+                           0, isolation=tag, allow_onion=allow_onion)
 
 
 def _free_mb(config: RunnableConfig | None) -> int:

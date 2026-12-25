@@ -143,3 +143,90 @@ def parse_ddg(markup: str, base: str = "https://lite.duckduckgo.com/lite/") -> l
             seen.add(hit.url)
             hits.append(hit)
     return hits
+
+
+_CAPTCHA_RE = re.compile(
+    r"(anomaly\.js|bots use duckduckgo|please complete the following challenge|captcha|cf-challenge|verify you are human)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_captcha(markup: str) -> bool:
+    """True when an HTML response appears to be an anti-bot / CAPTCHA challenge page."""
+    return bool(_CAPTCHA_RE.search(markup[:12000]))
+
+
+class _OnionSearchParser(HTMLParser):
+    """Generic link + snippet extractor for v3 .onion search engines (Haystak, Ahmia)."""
+
+    def __init__(self, base: str, engine_host: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base = base
+        self.engine_host = engine_host.lower()
+        self.hits: list[SearchHit] = []
+        self._in_a = False
+        self._a_href = ""
+        self._a_buf: list[str] = []
+        self._in_snip = False
+        self._snip_buf: list[str] = []
+
+    def _resolve_target(self, href: str) -> str:
+        url = urljoin(self.base, html.unescape(href))
+        parsed = urlparse(url)
+        # Ahmia wraps links via /search/redirect?redirect_url=...
+        qs = parse_qs(parsed.query)
+        for key in ("redirect_url", "url", "u"):
+            if qs.get(key):
+                return qs[key][0]
+        return url
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a" and a.get("href"):
+            self._in_a = True
+            self._a_href = a["href"]
+            self._a_buf = []
+        elif tag in ("p", "span", "div") and self.hits and not self.hits[-1].snippet:
+            cls = (a.get("class") or "").lower()
+            if tag == "p" or "snippet" in cls or "desc" in cls or "summary" in cls:
+                self._in_snip = True
+                self._snip_buf = []
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._in_a:
+            self._in_a = False
+            url = self._resolve_target(self._a_href)
+            parsed = urlparse(url)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme in ("http", "https") and host.endswith(".onion") and host != self.engine_host:
+                title = " ".join("".join(self._a_buf).split()) or url
+                self.hits.append(SearchHit(title[:200], url, ""))
+        elif tag in ("p", "span", "div") and self._in_snip:
+            self._in_snip = False
+            if self.hits and not self.hits[-1].snippet:
+                snip = " ".join("".join(self._snip_buf).split())
+                if snip and snip != self.hits[-1].title:
+                    self.hits[-1].snippet = snip[:300]
+
+    def handle_data(self, data):
+        if self._in_a:
+            self._a_buf.append(data)
+        elif self._in_snip:
+            self._snip_buf.append(data)
+
+
+def parse_onion_results(markup: str, base: str) -> list[SearchHit]:
+    """Parse search hits pointing to .onion hosts from Haystak or Ahmia HTML."""
+    engine_host = (urlparse(base).hostname or "").lower()
+    parser = _OnionSearchParser(base, engine_host)
+    try:
+        parser.feed(markup)
+        parser.close()
+    except Exception:
+        pass
+    seen, out = set(), []
+    for hit in parser.hits:
+        if hit.url not in seen:
+            seen.add(hit.url)
+            out.append(hit)
+    return out

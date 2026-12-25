@@ -55,7 +55,7 @@ from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageErro
                                      _fail, _final, _held, _history, _host_catalog, _host_router, _is_think,
                                      _keep_lock, _last_human, _leaders, _ledgers, _llm, _lock, _progress, _prompt,
                                      _settings, _text_of, check_router_model, controlled, end_or_record, leader_label,
-                                     log, model_info, response_time, with_material)
+                                     log, model_info, response_time, search_history_context, with_material)
 from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_LEADER, PORT_ROUTE, PROXY_LABEL,
                                      _catalog, _ensure_tor, _free_mb, _leader, _leader_client, _run_model, _search_client,
                                      _server)
@@ -428,6 +428,14 @@ async def transcribe(state: ChatState, config: RunnableConfig) -> dict:
         return _fail(state, exc, "audio")
 
 
+def _with_history(state: ChatState, text: str) -> str:
+    ctx = search_history_context(state)
+    if not ctx:
+        return text
+    safe = ctx.replace("```", "'''")
+    return f"直前の会話文脈:\n```text\n{safe}\n```\n\n現在の依頼:\n{text}"
+
+
 async def route(state: ChatState, config: RunnableConfig) -> dict:
     """Qwen3-1.7B-heretic: chat, search, write or code? Also rewrites a search query and says "deep"."""
     settings = _settings(config)
@@ -440,7 +448,7 @@ async def route(state: ChatState, config: RunnableConfig) -> dict:
     try:
         async def ask(client, selection):
             return await sa.ask_json(client, [{"role": "system", "content": await _prompt(settings, "system_search_route.txt")},
-                                              {"role": "user", "content": state["route"]["text"]}],
+                                              {"role": "user", "content": _with_history(state, state["route"]["text"])}],
                                      sa.RouteDecision, max_tokens=80, temperature=0.0)
 
         decision, selection = await _run_model(config, settings, "route", PORT_ROUTE, ask, leader_resident=False)
@@ -523,6 +531,10 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
     token = state.get("lock_token")
     think = _is_think(state)
     stage = "lock"
+    onion_mode = sa.resolve_onion_mode(_conf(config).get("onion_mode"), settings.search_onion_mode)
+    onion_active = sa.should_use_onion(onion_mode, question, urls)
+    onion_allowed = onion_mode != "off"
+    engine_mode = sa.resolve_search_engine_mode(_conf(config).get("search_engine_mode"), settings.search_engine_mode)
     search: dict[str, Any] = {
         "question": question, "started": time.time(), "round": 0,
         "max_rounds": settings.search_max_rounds if think else 1,
@@ -530,6 +542,8 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         "pages_read": 0, "wall_clock_s": 0.0, "new_cards_last_round": 0, "stop_reason": None,
         "goal": "", "subquestions": [], "covered": [], "open": [], "contradictions": [], "rejected": [],
         "critique": settings.search_critique,
+        "onion_mode": onion_mode, "onion_active": onion_active, "onion_allowed": onion_allowed,
+        "engine_mode": engine_mode,
         "roles": {"router": state["route"].get("router")}}
     try:
         token = await _lock(state, config, settings)
@@ -544,8 +558,14 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         stage = "plan"
         prompt = "system_search_plan_deep.txt" if think else "system_search_plan.txt"
         schema = sa.DeepPlan if think else sa.Plan
-        planner_messages = [{"role": "system", "content": await _prompt(settings, prompt)},
-                            {"role": "user", "content": with_material(state, question)}]
+        plan_system = await _prompt(settings, prompt)
+        if onion_active:
+            plan_system += (
+                '\n\nYou may also use tool "onion" to search Tor .onion hidden services (Haystak / Ahmia). '
+                'Combine "onion" with "web" when appropriate.'
+            )
+        planner_messages = [{"role": "system", "content": plan_system},
+                            {"role": "user", "content": _with_history(state, with_material(state, question))}]
         use_llm = settings.search_planner == "llm" and await llm.reachable()
         parsed, planner = None, None
         if use_llm:
@@ -561,12 +581,24 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
             except (WorkerError, SelectionError) as exc:
                 log.warning("local planner unavailable: %s", exc)
         router_query = state["route"].get("router_query", "")
+        search["keywords"] = sa.plan_keywords(parsed)
         if think:
-            goal, subs, intents, fallback = sa.deep_plan(parsed, question, urls, settings.fanout_width, router_query)
+            goal, subs, intents, fallback = sa.deep_plan(parsed, question, urls, settings.fanout_width, router_query,
+                                                         allow_onion=onion_allowed)
             search.update({"goal": goal, "subquestions": subs, "open": [s["id"] for s in subs]})
         else:
             # Fast: one intent, one round, no critic (§3.4).
-            intents, fallback = sa.plan_intents(parsed, question, urls, 1, router_query)
+            intents, fallback = sa.plan_intents(parsed, question, urls, 1, router_query,
+                                                allow_onion=onion_allowed)
+        # When onion mode is explicitly ON, guarantee at least one onion search intent if none was planned.
+        if onion_mode == "on" and not any(i["tool"] == "onion" for i in intents):
+            q_onion = sa.clean_query(question) or question[:120]
+            sub_id = search["subquestions"][0]["id"] if search.get("subquestions") else ""
+            extra = {"id": len(intents), "tool": "onion", "q": q_onion, "why": ".onion 検索",
+                     **({"subquestion_id": sub_id} if sub_id else {})}
+            intents = [*intents[:max(1, settings.fanout_width - 1)], extra]
+            for idx, item in enumerate(intents):
+                item["id"] = idx
         if fallback:
             planner = f"{planner or '計画モデルなし'} → 規則で 1 本"
         for intent in intents:
@@ -636,7 +668,8 @@ def _to_search(state: ChatState):
     pending = [i for i in search["intents"] if i["id"] in search["pending"]]
     if not pending:
         return "synthesize"
-    return [Send("search", {"intent": i, "lock_token": state["lock_token"]}) for i in pending]
+    return [Send("search", {"intent": i, "lock_token": state["lock_token"],
+                            "allow_onion": bool(search.get("onion_allowed"))}) for i in pending]
 
 
 # --- search / filter / read ----------------------------------------------------------------------------------------
@@ -647,7 +680,8 @@ async def search(payload: dict, config: RunnableConfig) -> dict:
     settings = _settings(config)
     intent = payload["intent"]
     await _keep_lock(payload.get("lock_token"), config, settings)
-    client = _search_client(config, settings, f"{(payload.get('lock_token') or '')[:8]}-s{intent['id']}")
+    client = _search_client(config, settings, f"{(payload.get('lock_token') or '')[:8]}-s{intent['id']}",
+                            allow_onion=bool(payload.get("allow_onion")))
     entry: dict = {"intent_id": intent["id"], "kind": "search", "error": None}
     hits: list[dict] = []
     try:
@@ -796,7 +830,8 @@ async def read(payload: dict, config: RunnableConfig) -> dict:
                           lora_path=lora_path, lora_scale=lora_scale)
     server = _server(config, settings, selection, settings.base_port + payload["slot"])
     ledger = _ledgers.setdefault(token or "", Ledger())
-    client = _search_client(config, settings, f"{(token or '')[:8]}-r{payload['slot']}")
+    client = _search_client(config, settings, f"{(token or '')[:8]}-r{payload['slot']}",
+                            allow_onion=bool(search.get("onion_allowed")))
     cards: list[dict] = []
     logs: list[dict] = []
     started = time.monotonic()
@@ -822,7 +857,8 @@ async def read(payload: dict, config: RunnableConfig) -> dict:
                 try:
                     out = await run_reader(intent, hits, llm, client, ledger,
                                            await _prompt(settings, "system_bonsai_worker.txt"), question, ask_cards,
-                                           browse_budget_s=settings.search_total_timeout_s * 0.6)  # 0 = none
+                                           browse_budget_s=settings.search_total_timeout_s * 0.6,
+                                           extra_terms=search.get("keywords") or None)  # 0 = none
                     allowed = {h["url"] for h in hits}
                     found = sa.card_dicts(out["cards"], allowed) or sa.snippet_cards(hits)
                     sources = {h["url"]: f"{h.get('title', '')} {h.get('snippet', '')}" for h in hits}
@@ -875,11 +911,13 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
     search.update({"round": current + 1, "new_cards_last_round": len(new_cards), "pages_read": _pages_read(logs),
                    "wall_clock_s": round(time.time() - search["started"], 1)})
     reflect = None
-    if search.get("round_hits", 0) > 0 and cards:
+    can_retry_zero = (search.get("round_hits", 0) == 0 and not search.get("zero_hit_retried")
+                      and search.get("mode") == "single_leader")
+    if (search.get("round_hits", 0) > 0 and cards) or can_retry_zero:
         refs = sa.references(cards, state.get("hits") or [], limit=20)
         critique_messages = [
             {"role": "system", "content": await _prompt(settings, "system_search_critique.txt")},
-            {"role": "user", "content": sa.reflect_input(search, cards, refs)}]
+            {"role": "user", "content": _with_history(state, sa.reflect_input(search, cards, refs))}]
         try:
             async def ask_critique(client, selection=None):
                 async with _held(token):
@@ -909,6 +947,8 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
     search.update(sa.apply_reflect(search, reflect, cards, next_id, settings.fanout_width))
     if reflect is None and search.get("round_hits", 0) > 0 and cards:
         search["critic_reason"] = "error"
+    if can_retry_zero and reflect is not None:
+        search["zero_hit_retry_allowed"] = True
     go, reason = sa.next_round(search)
     rounds = list(search.get("rounds") or [])
     rounds.append({"round": current + 1, "intents": [i["id"] for i in search["intents"] if i.get("round") == current],
@@ -924,6 +964,8 @@ async def critique(state: ChatState, config: RunnableConfig) -> dict:
             await _cleanup(token, llm, unload=True)
             return _fail(state, exc, "search")
     if go:
+        if search.get("round_hits", 0) == 0:
+            search["zero_hit_retried"] = True
         added = [{**i, "round": current + 1} for i in search["next_intents"]]
         search.update({"intents": [*search["intents"], *added], "pending": [i["id"] for i in added],
                        "stop_reason": None})
@@ -997,7 +1039,8 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
             client, label = await _leader_client(config, settings, state)
             # Thinking tokens and full context on the router's inference model (resident or reload); proxy stays --reasoning off.
             use_router = search.get("mode") in ("resident", "reload")
-            user = sa.leader_input(with_material(state, search["question"]), cards, refs, search if think else None)
+            user = sa.leader_input(_with_history(state, with_material(state, search["question"])), cards, refs,
+                                   search if think else None)
             if block:
                 user += f"\n\n検証済みの主張（これ以外の事実は書かない。[n] はそのまま使う）:\n{block}"
             async with _held(token):

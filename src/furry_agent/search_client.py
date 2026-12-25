@@ -11,15 +11,18 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import os
+import re
 import secrets
 import socket
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 import httpx
 
 from furry_agent.config import env_int
-from furry_agent.html_text import SearchHit, html_to_text, parse_ddg
+from furry_agent.html_text import SearchHit, html_to_text, looks_like_captcha, parse_ddg, parse_onion_results
+from furry_agent.ja_text import is_japanese_text
 
 log = logging.getLogger("furry_agent.search")
 
@@ -32,6 +35,20 @@ PROVIDERS = (
     ("ddg_html", "https://html.duckduckgo.com/html/"),  # only when Lite came back empty
 )
 SEARCH_HOSTS = frozenset({"lite.duckduckgo.com", "html.duckduckgo.com"})
+DEFAULT_HAYSTAK_URL = "http://haystak5njsmn2hqkewecpaxetahtwhsbsa64jom2k22z5afxhnpxfid.onion/"
+DEFAULT_AHMIA_URL = "http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/search/"
+_V3_ONION_RE = re.compile(r"^(?:[a-z0-9-]+\.)*[a-z2-7]{56}\.onion$")
+
+
+def onion_providers() -> tuple[tuple[str, str], ...]:
+    haystak = os.environ.get("SEARCH_ONION_HAYSTAK_URL", "").strip() or DEFAULT_HAYSTAK_URL
+    ahmia = os.environ.get("SEARCH_ONION_AHMIA_URL", "").strip() or DEFAULT_AHMIA_URL
+    return (("haystak", haystak), ("ahmia", ahmia))
+
+
+def is_v3_onion(host: str) -> bool:
+    """True when ``host`` is a valid Tor v3 onion hostname (56-char base32 label)."""
+    return bool(_V3_ONION_RE.match((host or "").rstrip(".").lower()))
 
 
 class SearchError(RuntimeError):
@@ -42,8 +59,8 @@ class UrlRefused(SearchError):
     pass
 
 
-def check_url(url: str) -> str:
-    """Raise UrlRefused unless the URL is a public clearnet http(s) URL with a host name."""
+def check_url(url: str, *, allow_onion: bool = False) -> str:
+    """Raise UrlRefused unless the URL is an allowed http(s) URL (public clearnet, or v3 .onion when enabled)."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise UrlRefused(f"http/https 以外は取得しません: {parsed.scheme or url[:20]}")
@@ -53,7 +70,10 @@ def check_url(url: str) -> str:
     if parsed.username or parsed.password:
         raise UrlRefused("認証情報付きの URL は取得しません")
     if host.endswith(".onion"):
-        raise UrlRefused(".onion は取得しません")
+        if not allow_onion:
+            raise UrlRefused(".onion は取得しません")
+        if not is_v3_onion(host):
+            raise UrlRefused(f"v3 以外の .onion は取得しません: {host}")
     if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
         raise UrlRefused(f"ローカルのホストは取得しません: {host}")
     try:
@@ -103,13 +123,20 @@ class TorSearchClient:
     """One client per search branch: its SOCKS credentials put the branch on its own Tor circuit."""
 
     def __init__(self, socks_url: str, timeout_s: float = 30.0, max_results: int = 5, fetch_pages: int = 1,
-                 isolation: str | None = None, transport: httpx.AsyncBaseTransport | None = None):
+                 isolation: str | None = None, transport: httpx.AsyncBaseTransport | None = None,
+                 allow_onion: bool = False):
         if not socks_url.startswith("socks5h://"):
             raise SearchError("Tor の SOCKS は socks5h:// で指定してください（DNS 漏れ防止）")
         self.timeout_s = timeout_s
         self.max_results = max_results
         self.fetch_pages = fetch_pages
+        self.allow_onion = allow_onion
         self.allowed: set[str] = set(SEARCH_HOSTS)
+        if allow_onion:
+            for _, ep in onion_providers():
+                host = (urlparse(ep).hostname or "").lower()
+                if host:
+                    self.allowed.add(host)
         parsed = urlparse(socks_url)
         tag = isolation or secrets.token_hex(4)
         self.proxy = f"socks5h://branch-{tag}:x@{parsed.hostname}:{parsed.port or 9050}"
@@ -133,7 +160,7 @@ class TorSearchClient:
 
     async def _get(self, http: httpx.AsyncClient, method: str, url: str, data: dict | None = None) -> tuple[str, bytes, str]:
         for _ in range(MAX_REDIRECTS + 1):
-            check_url(url)
+            check_url(url, allow_onion=self.allow_onion)
             host = (urlparse(url).hostname or "").lower()
             if host not in self.allowed:
                 raise UrlRefused(f"許可していないホストです: {host}")
@@ -143,7 +170,7 @@ class TorSearchClient:
                     if not location:
                         raise SearchError(f"リダイレクト先がありません: {url}")
                     target = urljoin(url, location)
-                    check_url(target)
+                    check_url(target, allow_onion=self.allow_onion)
                     # A redirect may leave the result's host (e.g. http -> https, www.); allow the new host once.
                     self.allowed.add((urlparse(target).hostname or "").lower())
                     url, method, data = target, "GET", None
@@ -170,13 +197,46 @@ class TorSearchClient:
             return body.decode("utf-8", errors="replace")
 
     async def search(self, query: str, tool: str = "web", fetch_pages: int | None = None) -> SearchResult:
-        """``tool``: "web", or "news" (DuckDuckGo's date filter: the past month)."""
+        """``tool``: "web", "news" (past month), or "onion" (Haystak / Ahmia via Tor)."""
         query = " ".join(query.split())[:200]
         result = SearchResult(query, "")
-        form = {"q": query, "kl": "jp-jp"}
+        pages = self.fetch_pages if fetch_pages is None else fetch_pages
+        if tool == "onion":
+            if not self.allow_onion:
+                result.error = "onion: .onion 検索は無効になっています"
+                return result
+            async with self._client() as http:
+                for provider, endpoint in onion_providers():
+                    result.provider = provider
+                    sep = "&" if "?" in endpoint else "?"
+                    target_url = f"{endpoint}{sep}{urlencode({'q': query})}"
+                    try:
+                        _, body, ctype = await self._get(http, "GET", target_url)
+                    except (httpx.HTTPError, SearchError) as exc:
+                        result.error = f"{provider}: {exc!r}"[:300]
+                        log.warning("onion search provider=%s failed: %s", provider, result.error)
+                        continue
+                    markup = self._decode(body, ctype)
+                    raw_hits = parse_onion_results(markup, endpoint)
+                    hits = [h for h in raw_hits if is_v3_onion(urlparse(h.url).hostname or "")][: self.max_results]
+                    if hits:
+                        result.hits, result.error = hits, None
+                        break
+                    result.error = f"{provider}: CAPTCHA/ブロック" if looks_like_captcha(markup) else f"{provider}: 0 件"
+                for hit in result.hits:
+                    self.allow(hit.url)
+                for hit in result.hits[:pages]:
+                    page = await self._fetch_with(http, hit.url)
+                    if page:
+                        result.pages.append(page)
+            log.info("search provider=%s hits=%d pages=%d urls=%s", result.provider, len(result.hits),
+                     len(result.pages), [h.url for h in result.hits])
+            return result
+
+        # Use jp-jp only for queries containing CP932 Japanese text; use wt-wt for English/global queries.
+        form = {"q": query, "kl": "jp-jp" if is_japanese_text(query) else "wt-wt"}
         if tool == "news":
             form["df"] = "m"
-        pages = self.fetch_pages if fetch_pages is None else fetch_pages
         async with self._client() as http:
             for provider, endpoint in PROVIDERS:
                 result.provider = provider
@@ -186,11 +246,12 @@ class TorSearchClient:
                     result.error = f"{provider}: {exc!r}"[:300]
                     log.warning("search provider=%s failed: %s", provider, result.error)
                     continue
-                hits = parse_ddg(self._decode(body, ctype), endpoint)[: self.max_results]
+                markup = self._decode(body, ctype)
+                hits = parse_ddg(markup, endpoint)[: self.max_results]
                 if hits:
                     result.hits, result.error = hits, None
                     break
-                result.error = f"{provider}: 0 件"
+                result.error = f"{provider}: CAPTCHA/ブロック" if looks_like_captcha(markup) else f"{provider}: 0 件"
             for hit in result.hits:
                 self.allow(hit.url)
             for hit in result.hits[:pages]:

@@ -298,7 +298,8 @@ async def _fetch(search, url: str):
 
 
 async def run_reader(intent: dict, hits: list[dict], client: OpenAICompatClient, search, ledger: Ledger,
-                     system_prompt: str, question: str, ask_cards, browse_budget_s: float = 75.0) -> dict:
+                     system_prompt: str, question: str, ask_cards, browse_budget_s: float = 75.0,
+                     extra_terms: list[str] | None = None) -> dict:
     """One Grok-style reader for one search intent.
 
     ``ask_cards(client, messages)`` returns validated fact cards (schema check and one retry, see
@@ -329,7 +330,7 @@ async def run_reader(intent: dict, hits: list[dict], client: OpenAICompatClient,
             break
         page = await _fetch(search, url)
         out["opened"].append(url)
-        focused = focus_text(page.text, focus, PAGE_CHARS) if page else ""
+        focused = focus_text(page.text, focus, PAGE_CHARS, extra_terms=extra_terms) if page else ""
         if page:
             out["pages"].append({"url": url, "title": page.title, "text": page.text[:PAGE_KEEP_CHARS]})
         call_id = f"call_{intent.get('id', 0)}_{round_no}"
