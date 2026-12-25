@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from furry_agent.config import env_int
+from furry_agent.ja_text import cp932_bigrams, cp932_kanji_words
 from furry_agent.llm_client import LLMError, parse_json_object
 
 log = logging.getLogger("furry_agent.search_agent")
@@ -233,12 +234,10 @@ def deep_plan(plan: DeepPlan | None, question: str, urls: list[str] | None, widt
 
 
 def _terms(text: str) -> set[str]:
-    """Words (ASCII) and character bigrams (Japanese) of the question, for a cheap relevance score."""
+    """Words (ASCII) and CP932 Japanese bigrams/kanji terms of the question, for relevance scoring."""
     text = unicodedata.normalize("NFKC", text or "").lower()
     words = {w for w in re.findall(r"[a-z0-9][a-z0-9.\-]+", text) if len(w) > 1}
-    cjk = re.sub(r"[^぀-ヿ一-鿿]", " ", text)
-    grams = {chunk[i:i + 2] for chunk in cjk.split() for i in range(len(chunk) - 1)}
-    return words | grams
+    return words | cp932_bigrams(text) | cp932_kanji_words(text)
 
 
 def focus_text(text: str, query: str, limit: int = 2400) -> str:
@@ -288,7 +287,8 @@ def apply_filter(hits: list[dict], relevance: Relevance | None, keep_min: int = 
         group = by_intent.setdefault(h["intent_id"], [])
         if len(group) < keep_min and h not in group:
             group.append(h)
-    return [h for h in hits if h in sum(by_intent.values(), [])]
+    kept_ids = {id(h) for group in by_intent.values() for h in group}
+    return [h for h in hits if id(h) in kept_ids]
 
 
 # --- cards and verification --------------------------------------------------------------------------------------

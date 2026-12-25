@@ -66,7 +66,8 @@ async def ensure_tor(settings: ChatSettings, timeout_s: float | None = None) -> 
         # File work and the process start run in a thread (langgraph dev fails runs that block the loop).
         process = await asyncio.to_thread(_spawn, settings.tor_exe, Path(settings.logs_dir))
         log.info("started tor pid=%s", process.pid)
-        deadline = time.monotonic() + (BOOTSTRAP_TIMEOUT_S if timeout_s is None else timeout_s)
+        limit = BOOTSTRAP_TIMEOUT_S if timeout_s is None else timeout_s
+        deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise TorUnavailable(f"Tor が終了しました（{log_file}）")
@@ -74,4 +75,4 @@ async def ensure_tor(settings: ChatSettings, timeout_s: float | None = None) -> 
             if "Bootstrapped 100%" in text:
                 return "started"
             await asyncio.sleep(1.0)
-        raise TorUnavailable(f"Tor の接続が {timeout_s:.0f} 秒以内に完了しませんでした（{log_file}）")
+        raise TorUnavailable(f"Tor の接続が {limit:.0f} 秒以内に完了しませんでした（{log_file}）")
