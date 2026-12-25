@@ -116,6 +116,6 @@ async def _leader_client(config, settings: ChatSettings, state: ChatState):
     """The model that critiques (except in reload mode: chat_graph.critique), verifies and writes the answer.
     resident / reload: the router's LLM (the first call after the readers loads it again). proxy: one process does
     everything, so it is picked for synthesis; the critique order starts with a small model."""
-    if (state.get("search") or {}).get("mode") in ("resident", "reload"):
+    if (state.get("search") or {}).get("mode") in ("single_leader", "resident", "reload"):
         return _llm(config, settings), leader_label(settings)
     return await _leader(config, settings, state["lock_token"], "synthesize")

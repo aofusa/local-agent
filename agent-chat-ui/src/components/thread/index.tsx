@@ -44,10 +44,14 @@ import {
   CHAT_GRAPH,
   ChatModeSwitch,
   ModeTabs,
+  OnionModeSwitch,
+  SearchEngineModeSwitch,
   VIDEO_GRAPH,
   VideoLengthSwitch,
   useActiveTab,
   useChatMode,
+  useOnionMode,
+  useSearchEngineMode,
   useSwitchTab,
   useVideoSeconds,
 } from "./mode-tabs";
@@ -229,16 +233,26 @@ export function Thread() {
   const isLoading = stream.isLoading;
   // local-agent: 自動 / 速い / 思考, sent with every chat-tab run as configurable.mode.
   const [chatMode, setChatMode] = useChatMode();
+  const [searchEngineMode, setSearchEngineMode] = useSearchEngineMode();
+  const [onionMode, setOnionMode] = useOnionMode();
   const [imageModel, setImageModel] = useModelChoice("image", threadId);
   const [videoModel, setVideoModel] = useModelChoice("video", threadId);
   const videoOptions = isVideoTab ? (hostModels?.video_options ?? null) : null;
   const [videoSeconds, setVideoSeconds] = useVideoSeconds(videoOptions);
+  const defaultEngineLabel =
+    hostModels?.search_options?.default_engine_mode === "multi_small"
+      ? "小型並列"
+      : "単一推論";
   const runConfig = isChatTab
     ? {
         config: {
           configurable: {
             mode: chatMode,
             ...(inferenceModel ? { inference_model: inferenceModel } : {}),
+            ...(searchEngineMode !== "default"
+              ? { search_engine_mode: searchEngineMode }
+              : {}),
+            onion_mode: onionMode,
           },
         },
       }
@@ -708,10 +722,21 @@ export function Thread() {
                           </div>
                         </div>
                         {isChatTab && (
-                          <ChatModeSwitch
-                            mode={chatMode}
-                            onChange={setChatMode}
-                          />
+                          <>
+                            <ChatModeSwitch
+                              mode={chatMode}
+                              onChange={setChatMode}
+                            />
+                            <SearchEngineModeSwitch
+                              mode={searchEngineMode}
+                              onChange={setSearchEngineMode}
+                              defaultLabel={defaultEngineLabel}
+                            />
+                            <OnionModeSwitch
+                              mode={onionMode}
+                              onChange={setOnionMode}
+                            />
+                          </>
                         )}
                         {isVideoTab && videoOptions && (
                           <VideoLengthSwitch

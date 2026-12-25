@@ -92,8 +92,8 @@ ROUTER_KINDS = {"SEARCH": SEARCH, "WRITE": WRITE, "CODE": CODE, "CHAT": CHAT}  #
 
 
 def _leader_here(search: dict) -> bool:
-    """The leader takes this host's memory (the router's 27B stayed loaded; a remote leader does not count)."""
-    return search.get("mode") == "resident" and not search.get("leader_remote")
+    """The leader takes this host's memory (the router's LLM stayed loaded; a remote leader does not count)."""
+    return search.get("mode") in ("single_leader", "resident") and not search.get("leader_remote")
 
 
 def _pages_read(logs: list[dict]) -> int:
@@ -549,11 +549,15 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         token = await _lock(state, config, settings)
         stage = "search"
         log.info("tor %s", await _ensure_tor(config, settings))
-        if not settings.llama_server or not await asyncio.to_thread(Path(settings.llama_server).is_file):
-            raise StageError("search", "PrismML 版 llama.cpp がありません。scripts\\setup-llamacpp.ps1 を実行してください")
-        catalog, rank, available = await asyncio.to_thread(_catalog, settings)
-        if not available:
-            raise StageError("search", "検索用モデルがありません。scripts\\setup-search-models.ps1 を実行してください")
+        use_llm = settings.search_planner == "llm" and await llm.reachable()
+        use_single = engine_mode == "single_leader" and use_llm
+        catalog = rank = available = None
+        if not use_single:
+            if not settings.llama_server or not await asyncio.to_thread(Path(settings.llama_server).is_file):
+                raise StageError("search", "PrismML 版 llama.cpp がありません。scripts\\setup-llamacpp.ps1 を実行してください")
+            catalog, rank, available = await asyncio.to_thread(_catalog, settings)
+            if not available:
+                raise StageError("search", "検索用モデルがありません。scripts\\setup-search-models.ps1 を実行してください")
 
         stage = "plan"
         prompt = "system_search_plan_deep.txt" if think else "system_search_plan.txt"
@@ -566,15 +570,13 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
             )
         planner_messages = [{"role": "system", "content": plan_system},
                             {"role": "user", "content": _with_history(state, with_material(state, question))}]
-        use_llm = settings.search_planner == "llm" and await llm.reachable()
         parsed, planner = None, None
         if use_llm:
-            # The user's requirement: the Qwen3.8 27B does the first step (the plan) ...
             async with _held(token):
                 parsed = await sa.ask_json(llm, planner_messages, schema,
                                            max_tokens=capped(settings, llm, PLAN_TOKENS_THINK if think else PLAN_TOKENS))
             planner = leader_label(settings)
-        if parsed is None:
+        if parsed is None and not use_single:
             try:
                 client, planner = await _leader(config, settings, token, "plan")
                 parsed = await sa.ask_json(client, planner_messages, schema, max_tokens=PLAN_TOKENS_THINK if think else PLAN_TOKENS)
@@ -608,31 +610,35 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         stage = "worker"
         # A model on another host takes no memory here: it stays the leader and the readers get this host.
         remote = use_llm and getattr(llm, "remote", False)
-        resident = use_llm and (remote or bool(await llm.loaded()))
-        mode = "resident"
-        if remote:
-            pass
-        elif resident:
-            try:
-                fit = select_model("worker", catalog, rank, available, _free_mb(config), leader_resident=True,
-                                   reserve_mb=settings.reserve_mb, max_width=len(intents),
-                                   override=settings.model_override)
-                if fit.width < min(len(intents), settings.fanout_width):
-                    raise SelectionError("幅が足りません")
-            except SelectionError as exc:
-                log.info("readers do not fit next to the router's LLM (%s): unloading it for search rounds", exc)
-                await llm.unload_all()
-                mode = "reload"
+        if use_single:
+            # Single-leader mode: keep the inference model resident for reading, critique, claim check, and synthesis.
+            mode = "single_leader"
         else:
-            mode = "proxy"
+            resident = use_llm and (remote or bool(await llm.loaded()))
+            mode = "resident"
+            if remote:
+                pass
+            elif resident:
+                try:
+                    fit = select_model("worker", catalog, rank, available, _free_mb(config), leader_resident=True,
+                                       reserve_mb=settings.reserve_mb, max_width=len(intents),
+                                       override=settings.model_override)
+                    if fit.width < min(len(intents), settings.fanout_width):
+                        raise SelectionError("幅が足りません")
+                except SelectionError as exc:
+                    log.info("readers do not fit next to the router's LLM (%s): unloading it for search rounds", exc)
+                    await llm.unload_all()
+                    mode = "reload"
+            else:
+                mode = "proxy"
         if mode != "proxy" and token in _leaders:
             # The router's plan was unusable and the proxy planned instead: the router's LLM leads from here, and
             # the two large models must not be resident together.
             await _leaders.pop(token)[0].stop()
         search.update({"intents": intents, "pending": [i["id"] for i in intents], "mode": mode,
-                       "leader_remote": bool(remote and mode == "resident"),
+                       "leader_remote": bool(remote and mode in ("resident", "single_leader")),
                        "roles": {**search["roles"], "planner": planner,
-                                 "leader": leader_label(settings) if mode in ("resident", "reload") else
+                                 "leader": leader_label(settings) if mode in ("single_leader", "resident", "reload") else
                                  PROXY_LABEL}})
         _ledgers[token] = Ledger()
         # Query and intent texts are not logged (design doc §5.10); result URLs are, in search_client.
@@ -647,7 +653,9 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         await _cleanup(token, llm, unload=True)
         return _fail(state, exc, getattr(exc, "stage", stage))
     lines = "\n".join(f"- {i['tool']}: `{i['q']}`（{i.get('why') or '―'}）" for i in intents)
-    leader_note = (f"{leader_label(settings)} が統合します（このホストのメモリは使いません）" if remote and mode == "resident"
+    leader_note = (f"{leader_label(settings)} が単一推論モデルとして常駐のまま読解・統合します"
+                   if mode == "single_leader"
+                   else f"{leader_label(settings)} が統合します（このホストのメモリは使いません）" if remote and mode == "resident"
                    else f"{leader_label(settings)} は載せたまま統合します" if mode == "resident"
                    else f"検索中は一時 unload し、検索後に {leader_label(settings)} を再ロードして統合します" if mode == "reload"
                    else "批評と統合は Ternary-Bonsai-2.5-27B abliterated が代理で行います")
@@ -726,7 +734,14 @@ async def filter_hits(state: ChatState, config: RunnableConfig) -> dict:
     search["round_hits"] = len(hits)
     roles = dict(search.get("roles") or {})
     try:
-        if settings.search_filter and len(hits) > 2 and any(i["tool"] != "browse" for i in search["intents"]):
+        single = search.get("mode") == "single_leader"
+        if single:
+            # Single-leader mode: skip 4B LLM filter; rank hits deterministically (Phase 3 adds semantic reranker).
+            if len(hits) > 1 and any(i["tool"] != "browse" for i in search["intents"]):
+                hits = sa.rank_hits_lexical(hits, search.get("goal") or search["question"],
+                                            extra_terms=search.get("keywords") or None)
+                roles["filter"] = "lexical"
+        elif settings.search_filter and len(hits) > 2 and any(i["tool"] != "browse" for i in search["intents"]):
             async def judge(client, selection):
                 return await sa.ask_json(client, [
                     {"role": "system", "content": await _prompt(settings, "system_search_filter.txt")},
@@ -752,21 +767,26 @@ async def filter_hits(state: ChatState, config: RunnableConfig) -> dict:
                 for i in search["intents"] if i["id"] in groups and i["id"] in pending]
         slots: list[list[dict]] = []
         if jobs:
-            catalog, rank, available = await asyncio.to_thread(_catalog, settings)
-            leader_up = _leader_here(search) or (token in _leaders)
-            selection = select_model("worker", catalog, rank, available, _free_mb(config), leader_resident=leader_up,
-                                     reserve_mb=settings.reserve_mb, max_width=min(len(jobs), settings.fanout_width),
-                                     override=settings.model_override)
-            # Fewer readers than intents: a reader handles several intents one after another. The width never
-            # grows with the rounds (§3.4: more rounds, not more parallel readers).
-            slots = [jobs[n::selection.width] for n in range(selection.width)]
-            search.update({"reader_id": selection.model.id, "reader_path": str(selection.path),
-                           "reader_ngl": selection.ngl, "reader_mem": selection.mem_mb, "width": selection.width,
-                           "reader_lora_path": str(selection.lora_path) if selection.lora_path else "",
-                           "reader_lora_scale": selection.lora_scale})
-            label = f"{selection.model.label} × {selection.width}"
-            # The first round's readers name the role; an extra round is appended.
-            roles["reader"] = label if search["round"] == 0 else f"{roles.get('reader') or ''}、追加 × {selection.width}"
+            if single:
+                slots = [jobs]
+                search["width"] = 1
+                roles["reader"] = f"{roles.get('leader', '')}（単一推論）"
+            else:
+                catalog, rank, available = await asyncio.to_thread(_catalog, settings)
+                leader_up = _leader_here(search) or (token in _leaders)
+                selection = select_model("worker", catalog, rank, available, _free_mb(config), leader_resident=leader_up,
+                                         reserve_mb=settings.reserve_mb, max_width=min(len(jobs), settings.fanout_width),
+                                         override=settings.model_override)
+                # Fewer readers than intents: a reader handles several intents one after another. The width never
+                # grows with the rounds (§3.4: more rounds, not more parallel readers).
+                slots = [jobs[n::selection.width] for n in range(selection.width)]
+                search.update({"reader_id": selection.model.id, "reader_path": str(selection.path),
+                               "reader_ngl": selection.ngl, "reader_mem": selection.mem_mb, "width": selection.width,
+                               "reader_lora_path": str(selection.lora_path) if selection.lora_path else "",
+                               "reader_lora_scale": selection.lora_scale})
+                label = f"{selection.model.label} × {selection.width}"
+                # The first round's readers name the role; an extra round is appended.
+                roles["reader"] = label if search["round"] == 0 else f"{roles.get('reader') or ''}、追加 × {selection.width}"
         search["slots"] = slots
         search["roles"] = roles
         search["rejected"] = rejected[-60:]
@@ -817,11 +837,73 @@ def _card_fields(cards: list[dict], intent: dict) -> list[dict]:
     return out
 
 
+async def _read_single_leader(payload: dict, config: RunnableConfig, settings: ChatSettings) -> dict:
+    """Single-leader reader: fetch top pages directly via Tor and extract fact cards on the resident LLM."""
+    search, token = payload["search"], payload.get("lock_token")
+    ledger = _ledgers.setdefault(token or "", Ledger())
+    client = _search_client(config, settings, f"{(token or '')[:8]}-sl", allow_onion=bool(search.get("onion_allowed")))
+    llm = _llm(config, settings)
+    system = await _prompt(settings, "system_bonsai_worker.txt")
+    question = search.get("goal") or search["question"]
+    keywords = search.get("keywords") or None
+    cards: list[dict] = []
+    logs: list[dict] = []
+    started = time.monotonic()
+
+    async def _fetch_one(url: str):
+        try:
+            return await asyncio.wait_for(client.fetch(url), timeout=max(settings.search_timeout_s, 20.0))
+        except Exception as exc:
+            log.info("single_leader fetch failed url=%s: %r", url, exc)
+            return None
+
+    for job in payload["jobs"]:
+        intent, hits = job["intent"], job["hits"]
+        for h in hits:
+            client.allow(h["url"])
+        to_open = [h["url"] for h in hits if ledger.claim(h["url"])][:2]
+        entry: dict[str, Any] = {"intent_id": intent["id"], "kind": "read", "opened": list(to_open), "error": None,
+                                 "tool_call": False}
+        pages = await asyncio.gather(*(_fetch_one(u) for u in to_open)) if to_open else []
+        focus = f"{question} {intent.get('q', '')} {intent.get('why', '')}"
+        sources = {h["url"]: f"{h.get('title', '')} {h.get('snippet', '')}" for h in hits}
+        excerpts: list[str] = []
+        for url, page in zip(to_open, pages):
+            if page:
+                sources[url] = sources.get(url, "") + " " + page.title + " " + page.text
+                focused = sa.focus_text(page.text, focus, limit=4000, extra_terms=keywords)
+                safe_focused = focused.replace("```", "'''")
+                excerpts.append(f"URL: {url}\nタイトル: {page.title}\n```text\n{safe_focused}\n```")
+        if not excerpts:
+            excerpts = [f"URL: {h['url']}\nタイトル: {h.get('title', '')}\n抜粋: {h.get('snippet', '')}" for h in hits[:3]]
+        user = (f"質問: {question}\n調べる意図: {intent.get('why') or intent.get('q', '')}\n\n"
+                "以下のページ抜粋から、質問に関係する事実・定義・比較・数値・日付・反証だけを URL ごとに"
+                "事実カード JSON（cards）で抜き出してください。open_page は不要です。\n\n" + "\n\n".join(excerpts))
+        try:
+            async with _held(token):
+                parsed = await sa.ask_json(llm, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                           sa.Cards, max_tokens=capped(settings, llm, CARD_TOKENS), temperature=0.1)
+            allowed = {h["url"] for h in hits}
+            found = sa.card_dicts(parsed, allowed) or sa.snippet_cards(hits)
+            cards += _card_fields(sa.verify_cards(found, sources), intent)
+        except asyncio.CancelledError:
+            await asyncio.shield(_cleanup(token, llm, unload=True))
+            raise
+        except (LLMError, SearchError) as exc:
+            entry["error"] = str(exc)[:300]
+            cards += _card_fields(sa.verify_cards(sa.snippet_cards(hits), {}), intent)
+        logs.append(entry)
+    log.info("single_leader read cards=%d seconds=%.1f", len(cards), time.monotonic() - started)
+    return {"cards": cards, "logs": logs}
+
+
 async def read(payload: dict, config: RunnableConfig) -> dict:
     """One reader process for one or more intents. Never raises; the process is always killed."""
     settings = _settings(config)
     search, token = payload["search"], payload.get("lock_token")
     await _keep_lock(token, config, settings)
+    if search.get("mode") == "single_leader":
+        return await _read_single_leader(payload, config, settings)
     catalog = await asyncio.to_thread(Catalog.load, settings.catalog_path)
     lora_path = Path(search["reader_lora_path"]) if search.get("reader_lora_path") else None
     lora_scale = float(search.get("reader_lora_scale", 1.0))
@@ -1038,7 +1120,7 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
         else:
             client, label = await _leader_client(config, settings, state)
             # Thinking tokens and full context on the router's inference model (resident or reload); proxy stays --reasoning off.
-            use_router = search.get("mode") in ("resident", "reload")
+            use_router = search.get("mode") in ("single_leader", "resident", "reload")
             user = sa.leader_input(_with_history(state, with_material(state, search["question"])), cards, refs,
                                    search if think else None)
             if block:

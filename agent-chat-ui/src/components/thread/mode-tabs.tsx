@@ -316,3 +316,215 @@ export function VideoLengthSwitch({
     </div>
   );
 }
+
+// local-agent: search engine mode ("default" omits configurable.search_engine_mode so .env / host default wins;
+// explicit "single_leader" or "multi_small" overrides the host default).
+export type SearchEngineMode = "default" | "single_leader" | "multi_small";
+
+const ENGINE_MODES: { id: SearchEngineMode; label: string; title: string }[] = [
+  {
+    id: "default",
+    label: "既定",
+    title: "ホスト既定の検索方式（通常は単一推論モデル常駐）を使います",
+  },
+  {
+    id: "single_leader",
+    label: "単一推論",
+    title: "選択中の推論モデルのみで検索・読解・統合を行います（再ロードなし）",
+  },
+  {
+    id: "multi_small",
+    label: "小型並列",
+    title: "互換モード: 複数の小型検索モデルを使って検索を行います",
+  },
+];
+const ENGINE_KEY = "local-agent:search-engine-mode";
+const engineListeners = new Set<() => void>();
+let memoryEngineMode: SearchEngineMode = "default";
+
+function readEngineMode(): SearchEngineMode {
+  try {
+    const v = window.localStorage.getItem(ENGINE_KEY);
+    return v === "single_leader" || v === "multi_small" || v === "default"
+      ? v
+      : memoryEngineMode;
+  } catch {
+    return memoryEngineMode;
+  }
+}
+
+function subscribeEngineMode(listener: () => void) {
+  engineListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    engineListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+export function useSearchEngineMode(): [
+  SearchEngineMode,
+  (mode: SearchEngineMode) => void,
+] {
+  const mode = useSyncExternalStore(
+    subscribeEngineMode,
+    readEngineMode,
+    () => "default" as SearchEngineMode,
+  );
+  const update = (next: SearchEngineMode) => {
+    memoryEngineMode = next;
+    try {
+      window.localStorage.setItem(ENGINE_KEY, next);
+    } catch {
+      // storage unavailable
+    }
+    engineListeners.forEach((listener) => listener());
+  };
+  return [mode, update];
+}
+
+export function SearchEngineModeSwitch({
+  mode,
+  onChange,
+  defaultLabel,
+  className,
+}: {
+  mode: SearchEngineMode;
+  onChange: (mode: SearchEngineMode) => void;
+  defaultLabel?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="検索方式"
+      className={cn(
+        "bg-background inline-flex shrink-0 items-center gap-0.5 rounded-full border p-0.5",
+        className,
+      )}
+    >
+      {ENGINE_MODES.map(({ id, label, title }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={mode === id}
+          title={
+            id === "default" && defaultLabel
+              ? `${title}（現在: ${defaultLabel}）`
+              : title
+          }
+          onClick={() => onChange(id)}
+          className={cn(
+            "cursor-pointer rounded-full px-2.5 py-1 text-xs whitespace-nowrap transition-colors",
+            mode === id
+              ? "bg-foreground text-background font-semibold"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// local-agent: .onion search mode (auto = use onion search when question/URL asks for it; on = always allow/use; off = block).
+export type OnionMode = "auto" | "on" | "off";
+
+const ONION_MODES: { id: OnionMode; label: string; title: string }[] = [
+  {
+    id: "auto",
+    label: ".onion:自動",
+    title: "質問内容や .onion URL に応じて自動で .onion 検索を使います",
+  },
+  {
+    id: "on",
+    label: "ON",
+    title: "clearnet と併せて .onion 検索（Haystak / Ahmia）を使います",
+  },
+  {
+    id: "off",
+    label: "OFF",
+    title: ".onion ドメインの検索と取得を無効にします",
+  },
+];
+const ONION_KEY = "local-agent:onion-mode";
+const onionListeners = new Set<() => void>();
+let memoryOnionMode: OnionMode = "auto";
+
+function readOnionMode(): OnionMode {
+  try {
+    const v = window.localStorage.getItem(ONION_KEY);
+    return v === "auto" || v === "on" || v === "off" ? v : memoryOnionMode;
+  } catch {
+    return memoryOnionMode;
+  }
+}
+
+function subscribeOnionMode(listener: () => void) {
+  onionListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    onionListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+export function useOnionMode(): [OnionMode, (mode: OnionMode) => void] {
+  const mode = useSyncExternalStore(
+    subscribeOnionMode,
+    readOnionMode,
+    () => "auto" as OnionMode,
+  );
+  const update = (next: OnionMode) => {
+    memoryOnionMode = next;
+    try {
+      window.localStorage.setItem(ONION_KEY, next);
+    } catch {
+      // storage unavailable
+    }
+    onionListeners.forEach((listener) => listener());
+  };
+  return [mode, update];
+}
+
+export function OnionModeSwitch({
+  mode,
+  onChange,
+  className,
+}: {
+  mode: OnionMode;
+  onChange: (mode: OnionMode) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label=".onion 検索"
+      className={cn(
+        "bg-background inline-flex shrink-0 items-center gap-0.5 rounded-full border p-0.5",
+        className,
+      )}
+    >
+      {ONION_MODES.map(({ id, label, title }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={mode === id}
+          title={title}
+          onClick={() => onChange(id)}
+          className={cn(
+            "cursor-pointer rounded-full px-2.5 py-1 text-xs whitespace-nowrap transition-colors",
+            mode === id
+              ? "bg-foreground text-background font-semibold"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}

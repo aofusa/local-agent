@@ -378,6 +378,25 @@ def apply_filter(hits: list[dict], relevance: Relevance | None, keep_min: int = 
     return [h for h in hits if id(h) in kept_ids]
 
 
+def rank_hits_lexical(hits: list[dict], query: str, extra_terms: list[str] | None = None) -> list[dict]:
+    """Deterministic relevance + domain-diversity ranking for search hits (used when no small LLM filter runs)."""
+    if len(hits) <= 1:
+        return list(hits)
+    q_terms = _terms(" ".join([query, *(extra_terms or [])]))
+    seen_domains: dict[str, int] = {}
+    scored: list[tuple[float, int, dict]] = []
+    for idx, hit in enumerate(hits):
+        text = f"{hit.get('title', '')} {hit.get('snippet', '')}"
+        overlap = len(q_terms & _terms(text))
+        dom = domain(hit.get("url", ""))
+        dup_penalty = seen_domains.get(dom, 0) * 0.5
+        seen_domains[dom] = seen_domains.get(dom, 0) + 1
+        # Preserve original engine ranking as tie-breaker / small prior.
+        score = overlap - dup_penalty + max(0.0, 0.3 - idx * 0.03)
+        scored.append((score, idx, hit))
+    return [hit for _, _, hit in sorted(scored, key=lambda item: (-item[0], item[1]))]
+
+
 # --- cards and verification --------------------------------------------------------------------------------------
 
 

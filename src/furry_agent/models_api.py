@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from furry_agent.comfy_client import ComfyClient
+from furry_agent.config import ChatSettings
 from furry_agent.llm_client import LlamaRouter, RemoteLLM, remote_error
 from furry_agent.media_api import AUDIO_TYPES
 from furry_agent.model_catalog import (VIDEO_LOADERS, CatalogError, HostCatalog, InferenceModel, audio_unavailable, default_ids,
@@ -138,7 +139,26 @@ async def describe(catalog: HostCatalog, *, llm_url: str, comfy: ComfyClient) ->
         "audio": {"available": not no_audio, "reason": no_audio,
                   **({"max_seconds": catalog.audio.max_seconds, "max_mb": catalog.audio.max_mb,
                       "extensions": list(AUDIO_TYPES)} if catalog.audio else {})},
+        "search_options": _search_options(),
     }
+
+
+def _search_options() -> dict:
+    try:
+        cfg = ChatSettings.from_env()
+        return {
+            "default_engine_mode": cfg.search_engine_mode,
+            "engine_modes": ["single_leader", "multi_small"],
+            "default_onion_mode": cfg.search_onion_mode,
+            "onion_modes": ["auto", "on", "off"],
+        }
+    except ValueError:
+        return {
+            "default_engine_mode": "single_leader",
+            "engine_modes": ["single_leader", "multi_small"],
+            "default_onion_mode": "auto",
+            "onion_modes": ["auto", "on", "off"],
+        }
 
 
 async def models_endpoint(request: Request):

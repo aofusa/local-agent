@@ -44,6 +44,13 @@ export interface AudioInput {
   extensions?: string[];
 }
 
+export interface SearchOptions {
+  default_engine_mode: "single_leader" | "multi_small";
+  engine_modes: string[];
+  default_onion_mode: "auto" | "on" | "off";
+  onion_modes: string[];
+}
+
 export interface HostModels {
   defaults: { inference: string; image: string; video?: string };
   inference: HostModel[];
@@ -52,6 +59,7 @@ export interface HostModels {
   video?: HostModel[];
   video_options?: VideoOptions;
   audio?: AudioInput;
+  search_options?: SearchOptions;
 }
 
 const STORAGE_PREFIX = "cirka.";
