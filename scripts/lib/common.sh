@@ -78,7 +78,8 @@ check_sha() {
   [ "$actual" = "$2" ] || die "SHA-256 が一致しません: $1（期待 $2 / 実際 $actual）"
 }
 
-file_size() { stat -f %z "$1"; }
+# -L: a model on another volume is a symbolic link (link_file), and its own size is what counts.
+file_size() { stat -L -f %z "$1"; }
 
 link_file() {
   # link_file DEST SOURCE: a hard link (same volume), else a symbolic link. Never a second copy of a model.

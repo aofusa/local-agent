@@ -10,6 +10,9 @@ and ``thinking`` follow the entry. An inference entry with an ``endpoint`` runs 
 server or an OpenAI-compatible service, docs/remote-llm-design.md): the chat tab and /coder/turn call that server,
 and it is usable when the server lists its model. Image models give the image graph its family, file, LoRAs and sampler
 parameters; the ComfyUI workflow still calls the LLM and ejects it before the model is loaded.
+
+"audio" (docs/audio-input-design.md) is apart from the lists: the speech recogniser is a section of the router preset
+too, but no client can pick it, and the sound tagger is an ONNX file a one-shot child process runs.
 """
 
 from __future__ import annotations
@@ -44,6 +47,9 @@ VIDEO_KEYS = {"id", "label", "family", "experts", "models", "distill_loras", "lo
 VIDEO_MODEL_KEYS = {"clip_name", "vae_name", "weight_dtype"}
 VIDEO_PARAMS = {"steps": int, "split_step": int, "cfg": float, "shift": float, "sampler_name": str, "scheduler": str,
                 "fps": float, "max_pixels": int, "frames": int, "prompt_prefix": str, "negative": str}
+# Images in the chat tab: the longest side sent to a model (catalog "image_side"; docs/audio-input-design.md §5.3).
+IMAGE_SIDE = 768
+AUDIO_KEYS = {"asr", "tagger", "speech_threshold", "window_seconds", "max_seconds", "max_mb"}
 # Wan 2.2 A14B is two models: the high-noise expert samples the first steps, the low-noise expert the rest.
 EXPERTS = ("high", "low")
 
@@ -98,6 +104,7 @@ class InferenceModel:
     engine: str = ""
     # Optional per-model harness settings applied by furry_agent.mlx_router (charset guard, sampling/effort policy).
     harness: dict = field(default_factory=dict)
+    image_side: int = IMAGE_SIDE
 
     @property
     def thinks(self) -> bool:
@@ -148,11 +155,32 @@ class VideoModel:
 
 
 @dataclass(frozen=True)
+class AudioModels:
+    """How an attached audio file becomes text: the tagger (CED-base) and the speech recogniser (Qwen3-ASR)."""
+
+    asr: InferenceModel
+    tagger: str
+    labels: str
+    hints: tuple[str, ...] = ()
+    speech_threshold: float = 0.10
+    window_seconds: float = 10.0
+    max_seconds: float = 1200.0
+    max_mb: float = 100.0
+
+
+@dataclass(frozen=True)
 class HostCatalog:
     inference: dict[str, InferenceModel]
     image: dict[str, ImageModel]
     downloads: dict[str, list[dict]] = field(default_factory=dict)
     video: dict[str, VideoModel] = field(default_factory=dict)
+    audio: AudioModels | None = None
+
+    @property
+    def router_models(self) -> list[InferenceModel]:
+        """Every model that is a section of this host's router preset: the inference models, then the recogniser."""
+        local = [m for m in self.inference.values() if not m.remote]
+        return [*local, self.audio.asr] if self.audio else local
 
 
 def _check_id(value: Any, where: str) -> str:
@@ -271,6 +299,41 @@ def _endpoint(raw: Any, where: str) -> Endpoint:
     return Endpoint(kind, url.rstrip("/"), model, str(raw.get("api_key") or "").strip())
 
 
+def _positive(raw: dict, key: str, default: float, where: str, high: float = float("inf")) -> float:
+    try:
+        value = float(raw.get(key, default))
+    except (TypeError, ValueError) as exc:
+        raise CatalogError(f"{where}: {key} が数値ではありません（{raw.get(key)!r}）") from exc
+    if not 0 < value <= high:
+        raise CatalogError(f"{where}: {key} の範囲が不正です（{value:g}）")
+    return value
+
+
+def _audio_models(raw: Any, taken: set[str]) -> AudioModels:
+    where = "audio"
+    if not isinstance(raw, dict) or set(raw) - AUDIO_KEYS:
+        raise CatalogError(f"{where}: 書けるのは {', '.join(sorted(AUDIO_KEYS))} です")
+    asr, tagger = raw.get("asr") or {}, raw.get("tagger") or {}
+    model_id = _check_id(asr.get("id"), "audio asr")
+    if model_id in taken:
+        raise CatalogError(f"audio asr {model_id}: id が推論モデルと重複しています")
+    gguf = asr.get("gguf") or {}
+    if gguf.get("catalog") != "downloads" or not gguf.get("file") or not gguf.get("mmproj"):
+        raise CatalogError(f"audio asr {model_id}: gguf は {{\"catalog\": \"downloads\", \"file\": ..., \"mmproj\": ...}} です")
+    engine = str(asr.get("engine") or "").strip().lower()
+    if engine not in ENGINES:
+        raise CatalogError(f"audio asr {model_id}: engine は {' / '.join(e for e in ENGINES if e)} です（{engine!r}）")
+    if not tagger.get("file") or not tagger.get("labels"):
+        raise CatalogError("audio tagger: file（ONNX）と labels（CSV）が要ります")
+    model = InferenceModel(
+        model_id, str(asr.get("label") or model_id), dict(gguf), int(asr.get("context") or 16384), "off", False,
+        dict(asr.get("params") or {}), gpu_offload=float(asr["gpu_offload"]) if asr.get("gpu_offload") is not None else None,
+        engine=engine)
+    return AudioModels(model, str(tagger["file"]), str(tagger["labels"]), tuple(str(h) for h in asr.get("hints") or []),
+                       _positive(raw, "speech_threshold", 0.10, where, 1.0), _positive(raw, "window_seconds", 10, where, 60),
+                       _positive(raw, "max_seconds", 1200, where), _positive(raw, "max_mb", 100, where))
+
+
 def parse_catalog(raw: dict) -> HostCatalog:
     inference: dict[str, InferenceModel] = {}
     for item in raw.get("inference") or []:
@@ -295,11 +358,14 @@ def parse_catalog(raw: dict) -> HostCatalog:
         engine = str(item.get("engine") or "").strip().lower()
         if engine not in ENGINES:
             raise CatalogError(f"{where}: engine は {' / '.join(e for e in ENGINES if e)} です（{engine!r}）")
+        image_side = int(item.get("image_side") or IMAGE_SIDE)
+        if not 64 <= image_side <= 4096:
+            raise CatalogError(f"{where}: image_side は 64〜4096 です（{image_side}）")
         inference[model_id] = InferenceModel(
             model_id, str(item.get("label") or model_id), dict(gguf), int(item.get("context") or 4096), thinking,
             bool(item.get("vision", False)), dict(item.get("params") or {}), dict(item.get("mlx") or {}),
             float(item["gpu_offload"]) if item.get("gpu_offload") is not None else None, endpoint, engine,
-            dict(item.get("harness") or {}))
+            dict(item.get("harness") or {}), image_side)
     image: dict[str, ImageModel] = {}
     for item in raw.get("image") or []:
         model_id = _check_id(item.get("id"), "image")
@@ -322,7 +388,8 @@ def parse_catalog(raw: dict) -> HostCatalog:
         if model_id in video:
             raise CatalogError(f"video {model_id}: id が重複しています")
         video[model_id] = _video_model(item, model_id)
-    return HostCatalog(inference, image, {k: list(v) for k, v in (raw.get("downloads") or {}).items()}, video)
+    audio = _audio_models(raw["audio"], set(inference)) if raw.get("audio") is not None else None
+    return HostCatalog(inference, image, {k: list(v) for k, v in (raw.get("downloads") or {}).items()}, video, audio)
 
 
 _cache: dict[str, tuple[float, HostCatalog]] = {}
@@ -414,6 +481,36 @@ def resolve_video(requested: Any = None, catalog: HostCatalog | None = None,
 # --- availability -------------------------------------------------------------------------------------------------
 
 
+def models_root(root: Path = REPO_ROOT) -> Path:
+    """The folder the setup scripts put model files in (BONSAI_MODELS_DIR, else tools/models)."""
+    models_dir = os.environ.get("BONSAI_MODELS_DIR", "").strip()
+    return Path(models_dir) if models_dir else root / "tools" / "models"
+
+
+def tagger_paths(audio: AudioModels, root: Path = REPO_ROOT) -> tuple[Path, Path]:
+    """(ONNX model, label list) of the sound tagger."""
+    folder = models_root(root) / "audio"
+    return folder / audio.tagger, folder / audio.labels
+
+
+def audio_unavailable(catalog: HostCatalog, router_models: list[str] | None) -> str:
+    """Why audio files cannot be handled ("" = they can). ``router_models`` as in inference_unavailable."""
+    if catalog.audio is None:
+        return "音声のモデルが config/host_models.json にありません"
+    missing = [p.name for p in tagger_paths(catalog.audio) if not p.is_file()]
+    asr = catalog.audio.asr
+    if router_models is not None:
+        if asr.id not in router_models:
+            missing.append(asr.label)
+    else:
+        path = gguf_path(asr)
+        if path is None or not path.exists():
+            missing.append(asr.label)
+    if missing:
+        return f"音声のモデルがありません: {', '.join(missing)}（scripts/setup-audio-models で導入し、LLM ルータを再起動してください）"
+    return ""
+
+
 def gguf_path(model: InferenceModel, root: Path = REPO_ROOT) -> Path | None:
     """Where scripts/setup-llm puts the entry's GGUF (used when the router cannot be asked)."""
     try:
@@ -423,13 +520,10 @@ def gguf_path(model: InferenceModel, root: Path = REPO_ROOT) -> Path | None:
             name = (quant or {}).get("file") or spec["file"]
             return root / "tools" / "models" / "llm" / name
         if model.gguf["catalog"] == "downloads":
-            models_dir = os.environ.get("BONSAI_MODELS_DIR", "").strip()
-            base = (Path(models_dir) if models_dir else root / "tools" / "models") / "llm"
-            return base / model.gguf["file"]
+            return models_root(root) / "llm" / model.gguf["file"]
         spec = json.loads((root / "config" / "search_models.json").read_text(encoding="utf-8"))
         entry = next(m for m in spec["models"] if m["id"] == model.gguf["id"])
-        models_dir = os.environ.get("BONSAI_MODELS_DIR", "").strip()
-        return (Path(models_dir) if models_dir else root / "tools" / "models") / entry["file"]
+        return models_root(root) / entry["file"]
     except (OSError, KeyError, StopIteration, json.JSONDecodeError):
         return None
 

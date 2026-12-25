@@ -2,6 +2,10 @@
 
     ingest      last human message -> chat / search / write / code / "use the image tab" (router.route, keyword
                 rules) and the mode: configurable.mode fast | think | auto (modes.choose; none = fast)
+    listen      only when the message has an audio file (docs/audio-input-design.md): a one-shot child process tags the
+                sounds; every other model is unloaded first
+    transcribe  only when somebody may be speaking: Qwen3-ASR hears those stretches and is unloaded again. Then the
+                message is routed like a written one, with the note in place of the recording
     route       only for messages the rules could not place: Qwen3-1.7B-heretic picks CHAT / SEARCH / WRITE /
                 CODE, rewrites a search query and says whether the request is deep (auto mode)
     chat        the Qwen3.8 27B (llama.cpp router) answers directly (think mode: thinking tokens on)
@@ -43,15 +47,15 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from furry_agent import (claim_nodes, claim_verify as cv, code_nodes, control_nodes, modes,
+from furry_agent import (audio_input, chat_media, claim_nodes, claim_verify as cv, code_nodes, control_nodes, modes,
                          search_agent as sa, write_nodes, writing)
 from furry_agent.bonsai_select import Catalog, Selection, SelectionError, select_model
 from furry_agent.bonsai_worker import Ledger, WorkerError, run_reader
 from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageError, _ask, capped, _cleanup, _conf,
-                                     response_time,
-                                     _fail, _final, _held, _history, _is_think, _keep_lock, _last_human, _leaders, _ledgers,
-                                     _llm, _lock, _progress, _prompt, _settings, _text_of, check_router_model,
-                                     controlled, end_or_record, leader_label, log, model_info)
+                                     _fail, _final, _held, _history, _host_catalog, _host_router, _is_think,
+                                     _keep_lock, _last_human, _leaders, _ledgers, _llm, _lock, _progress, _prompt,
+                                     _settings, _text_of, check_router_model, controlled, end_or_record, leader_label,
+                                     log, model_info, response_time, with_material)
 from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_LEADER, PORT_ROUTE, PROXY_LABEL,
                                      _catalog, _ensure_tor, _free_mb, _leader, _leader_client, _run_model, _search_client,
                                      _server)
@@ -59,7 +63,10 @@ from furry_agent.config import ChatSettings, env_int
 from furry_agent.graph import _setup_file_logging  # the same logs/furry_agent.log as the image tab
 from furry_agent.job_lock import JobLockBusy, job_lock
 from furry_agent.llm_client import LLMError
-from furry_agent.model_catalog import CatalogError, ModelChoiceError, load_catalog
+from furry_agent.media import MediaError
+from furry_agent.media_api import audio_dir, audio_file
+from furry_agent.model_catalog import (CatalogError, ModelChoiceError, audio_unavailable, inference_unavailable,
+                                       load_catalog)
 from furry_agent.router import (CHAT, CODE, SEARCH, TO_IMAGE_TAB, WRITE, Route, compound_kinds, is_compound,
                                 route as route_rules)
 from furry_agent.search_client import SearchError
@@ -174,51 +181,138 @@ async def ingest(state: ChatState, config: RunnableConfig) -> dict:
     reset = {"progress_id": progress_id, "error": None, "lock_token": None, "search": {}, "code": {},
              "hits": [RESET], "cards": [RESET], "logs": [RESET], "thinking": [RESET],
              "evidence": [RESET], "claims": [], "claim_audit": [], "verify_error": None,
-             "control": {}, "model_info": model_info(settings), "started_at": started_at}
+             "control": {}, "model_info": model_info(settings), "started_at": started_at,
+             "audio_job": {}, "audio_note": None}
     human = _last_human(state)
     if human is None:
         return {**reset, "error": "no input", "messages": [AIMessage(id=progress_id, content="メッセージがありません。")]}
-    text, media = _text_of(human)
-    decision = route_rules(text, media, has_draft=has_draft, task=conf.get("task"))
+    text, _ = _text_of(human)
+    refusal = await _check_attachments(human, config, settings)
+    if refusal:
+        return {**reset, "error": "attachment",
+                "messages": [AIMessage(id=progress_id, content=refusal,
+                                       additional_kwargs={"response_time": response_time(reset)})]}
+    recordings = chat_media.audio_blocks(human.content)
+    if recordings:
+        path = audio_file(recordings[0].get("url"), _audio_folder(config))
+        return {**reset, "route": {"kind": "listen"},
+                "audio_job": {"file": path.name, "name": chat_media.audio_name(recordings[0])},
+                "messages": [AIMessage(id=progress_id, content="音を聞き分けています…",
+                                       additional_kwargs={"model_info": reset["model_info"]})]}
+    return {**reset, **_decide({**state, **reset}, conf, settings, human, text)}
+
+
+def _audio_folder(config: RunnableConfig) -> Path:
+    return Path(_conf(config).get("audio_dir") or audio_dir())
+
+
+async def _offered(config: RunnableConfig) -> list[str] | None:
+    """The models of this host's router; None when it is down (then the files decide)."""
+    try:
+        return await _host_router(config).model_ids()
+    except Exception:
+        return None
+
+
+async def _check_attachments(human, config: RunnableConfig, settings: ChatSettings) -> str:
+    """Why the message's attachments cannot be handled ("" = they can, or there are none). Another model is never
+    picked instead."""
+    if chat_media.image_blocks(human.content):
+        if not settings.llm_vision:
+            catalog = _host_catalog(config)
+            missing = await asyncio.to_thread(inference_unavailable, catalog, await _offered(config))
+            able = [m.label for m in catalog.inference.values() if m.vision and m.id not in missing]
+            return (f"⚠️ {settings.inference_label or settings.llm_model or 'このモデル'} は画像に対応していません。"
+                    f"送信ボタンの横で、画像に対応するモデルを選んでください（{' / '.join(able) or 'なし'}）。")
+        try:
+            await asyncio.to_thread(chat_media.check_images, human.content)
+        except MediaError as exc:
+            return f"⚠️ 画像を受け付けられません: {exc}"
+    recordings = chat_media.audio_blocks(human.content)
+    if not recordings:
+        return ""
+    if len(recordings) > 1:
+        return "⚠️ 音声ファイルは 1 メッセージに 1 本までです。分けて送ってください。"
+    path = audio_file(recordings[0].get("url"), _audio_folder(config))
+    if path is None or not await asyncio.to_thread(path.is_file):
+        return "⚠️ 音声ファイルがこの端末にありません。添付し直して送ってください。"
+    reason = await asyncio.to_thread(audio_unavailable, _host_catalog(config), await _offered(config))
+    return f"⚠️ 音声を扱えません: {reason}" if reason else ""
+
+
+def _decide(state: ChatState, conf: dict, settings: ChatSettings, human, text: str, note: dict | None = None) -> dict:
+    """Which branch answers, and in which mode. ``note``: what was heard in the attached recording. With nothing
+    written the recording is the request (what was said, or a question about the sound); otherwise it is material."""
+    progress_id = state["progress_id"]
+    artifact = state.get("artifact") or {}
+    has_draft = bool(artifact.get("draft"))
+    has_image = bool(chat_media.image_blocks(human.content))
+    kwargs: dict[str, Any] = {}
+    material, own_words = "", True
+    if note is not None:
+        kwargs["audio_trace"] = chat_media.audio_trace(note)
+        written = bool(text)
+        if not written:
+            text, own_words = chat_media.spoken_request(note)
+        if written or not own_words:
+            material = f"{chat_media.MATERIAL}\n{note['text']}"
+    elif not text and has_image:
+        text = chat_media.ASK_IMAGE
+    decision = route_rules(text, chat_media.other_media(human.content), has_draft=has_draft, task=conf.get("task"),
+                           has_image=has_image)
+    if has_image and decision.kind in (SEARCH, WRITE, CODE):
+        name = {SEARCH: "検索", WRITE: "文章", CODE: "コード"}[decision.kind]
+        return {"error": "attachment", "route": {**vars(decision)}, "messages": [AIMessage(
+            id=progress_id, content=f"⚠️ {name}の手順は画像に対応していません。/{decision.kind} を外すと、画像について会話で答えます。",
+            additional_kwargs={**kwargs, "response_time": response_time(state)})]}
+    if not own_words:
+        decision = Route(CHAT, text, reason="音声について")  # the request is ours: no word of it is a rule's cue
     kind = decision.kind
-    if kind == CHAT and not decision.explicit and settings.auto_route and sa.ambiguous_question(decision.text):
+    # A question about something attached is answered from it: the small router model would only guess a web search.
+    if (kind == CHAT and not decision.explicit and settings.auto_route and not has_image and not material
+            and sa.ambiguous_question(decision.text)):
         kind = "route"
-    compound = kind != TO_IMAGE_TAB and is_compound(decision)
+    compound = kind != TO_IMAGE_TAB and not has_image and is_compound(decision)
     choice = modes.choose(conf.get("mode"), decision, has_draft=has_draft, draft_status=artifact.get("status", ""),
                           compound=compound)
     info = _mode_info(choice)
     if choice.mode == modes.THINK and not settings.llm_thinking:
         info["note"] = f"{settings.inference_label or settings.llm_model} は思考を表示しません（本文だけを返します）"
-    reset.update({"mode": choice.mode, "mode_info": info})
+    update: dict[str, Any] = {"mode": choice.mode, "mode_info": info}
+    kwargs["chat_mode"] = info
     log.info("chat route=%s reason=%s mode=%s requested=%s", kind, decision.reason, choice.mode, choice.requested)
     if kind == TO_IMAGE_TAB:
         content = (f"{decision.reason}。画面上部の「画像」タブに切り替えて送ってください。"
                    "このタブでは会話、Web 検索、文章、コードを扱います。")
+        if chat_media.other_media(human.content):
+            content = f"{decision.reason}。画像を描く・加工するときは「画像」タブ、画像を動かすときは「動画」タブで送ってください。"
         if has_draft and "画像" in text or has_draft and "絵" in text:
             excerpt = writing.scene_excerpt(artifact["draft"])
             content += f"\n\n画像タブに貼る描写（いまの本文の最後の場面）:\n\n> {excerpt.replace(chr(10), chr(10) + '> ')}"
-        return {**reset, "route": {**vars(decision)}, "error": "image_tab",
+        return {**update, "route": {**vars(decision)}, "error": "image_tab",
                 "messages": [AIMessage(id=progress_id, content=content, additional_kwargs={
-                    "chat_mode": info, "response_time": response_time(reset)})]}
+                    **kwargs, "response_time": response_time(state)})]}
     if not decision.text:
-        return {**reset, "error": "empty", "messages": [AIMessage(id=progress_id, content="内容を入力してください。")]}
+        return {**update, "error": "empty", "messages": [AIMessage(id=progress_id, content="内容を入力してください。")]}
     route_state = {**vars(decision), "kind": kind, "claim_verify": settings.claim_verify,
                    "claim_fail_open": settings.claim_fail_open}
+    if material:
+        route_state["material"] = material
     if compound and choice.mode == modes.THINK:
         # Several tools in turn (search, then write ...): the control loop picks them (autonomous-controller §4).
         log.info("chat control loop: kinds=%s", compound_kinds(decision.text))
-        return {**reset, "route": route_state, "control": control_nodes.new_control(settings),
+        return {**update, "route": route_state, "control": control_nodes.new_control(settings),
                 "messages": [AIMessage(id=progress_id, content="依頼を道具の手順に分けています（自律モード）…",
-                                       additional_kwargs={"chat_mode": info})]}
+                                       additional_kwargs=kwargs)]}
     if kind == WRITE and decision.needs_search and not decision.continuation:
         # A writing task on real facts: think mode searches first; fast mode writes without searching (§7).
         route_state["search_first"] = choice.mode == modes.THINK
         route_state["search_skipped"] = choice.mode == modes.FAST
-    note = _NOTES.get((kind, choice.mode), "考えています…")
+    text = _NOTES.get((kind, choice.mode), "考えています…")
     if route_state.get("search_first"):
-        note = "資料を調べてから書きます。意図を分解しています（思考モード）…"
-    return {**reset, "route": route_state,
-            "messages": [AIMessage(id=progress_id, content=note, additional_kwargs={"chat_mode": info})]}
+        text = "資料を調べてから書きます。意図を分解しています（思考モード）…"
+    return {**update, "route": route_state,
+            "messages": [AIMessage(id=progress_id, content=text, additional_kwargs=kwargs)]}
 
 
 def _after_ingest(state: ChatState) -> str:
@@ -229,7 +323,109 @@ def _after_ingest(state: ChatState) -> str:
     kind = state["route"]["kind"]
     if kind == WRITE:
         return "plan" if state["route"].get("search_first") else "write_brief"
-    return {SEARCH: "plan", "route": "route", CODE: "code_plan"}.get(kind, "chat")
+    return {SEARCH: "plan", "route": "route", CODE: "code_plan", "listen": "listen"}.get(kind, "chat")
+
+
+# --- an attached recording (docs/audio-input-design.md §4, §5) --------------------------------------------------------
+
+
+def _work_file(config: RunnableConfig, job: dict) -> Path:
+    """The 16 kHz copy of the recording: only there between listen and transcribe."""
+    return _audio_folder(config) / f"{Path(job['file']).stem}.16k.wav"
+
+
+async def _drop_work_files(config: RunnableConfig) -> None:
+    """The job lock is held, so any copy that is there belongs to this run or to one that died."""
+    def drop() -> None:
+        for path in _audio_folder(config).glob("*.16k.wav"):
+            path.unlink(missing_ok=True)
+
+    await asyncio.to_thread(drop)
+
+
+async def _stop_listening(token: str | None, config: RunnableConfig) -> None:
+    try:
+        await _drop_work_files(config)
+    except OSError as exc:
+        log.warning("audio work file not removed: %s", exc)
+    finally:
+        await _cleanup(token, _host_router(config), unload=True)
+
+
+async def _heard(state: ChatState, config: RunnableConfig, settings: ChatSettings, note: dict, token: str | None) -> dict:
+    """The recording is text now: route the message as a written one. The lock stays with the run when it goes on."""
+    human = _last_human(state)
+    written = _text_of(human)[0]
+    notes = {**(state.get("audio_notes") or {}), str(human.id or ""): chat_media.framed(note, bool(written))}
+    update = _decide(state, _conf(config), settings, human, written, note)
+    if update.get("error"):
+        await _cleanup(token)
+        token = None
+    return {**update, "audio_job": {}, "audio_note": note, "audio_notes": notes, "lock_token": token}
+
+
+async def listen(state: ChatState, config: RunnableConfig) -> dict:
+    """Unload everything, then let the child process say what is heard where (it is gone when this node ends)."""
+    settings = _settings(config)
+    job = state["audio_job"]
+    done = audio_input.remembered(job["file"], job["name"])
+    if done is not None:  # a regenerated reply: no model is loaded for a recording this process already heard
+        return await _heard(state, config, settings, done, state.get("lock_token"))
+    audio = _host_catalog(config).audio
+    try:
+        token = await _lock(state, config, settings)
+    except JobLockBusy as exc:
+        return _fail(state, exc, "lock")
+    wav = _work_file(config, job)
+    tagger = _conf(config).get("audio_listener") or audio_input.listen
+    try:
+        async with _held(token):
+            await _drop_work_files(config)
+            await audio_input.unload(_host_router(config))
+            heard = await tagger(_audio_folder(config) / job["file"], wav, audio)
+        regions = audio_input.speech_regions(heard, audio.speech_threshold)
+        if not regions:
+            await _drop_work_files(config)
+            note = audio_input.describe(job["name"], heard, [])
+            audio_input.remember(job["file"], note)
+            return await _heard(state, config, settings, note, token)
+    except asyncio.CancelledError:
+        await asyncio.shield(_stop_listening(token, config))
+        raise
+    except (audio_input.AudioError, OSError) as exc:
+        await _stop_listening(token, config)
+        return _fail(state, exc, "audio")
+    seconds = sum(end - start for start, end in regions)
+    return {"lock_token": token, "audio_job": {**job, "heard": heard, "regions": [list(r) for r in regions]},
+            "messages": [_progress(state, f"文字起こししています（話し声のある {audio_input.length(seconds)}ぶん）…")]}
+
+
+def _after_listen(state: ChatState) -> str:
+    return "transcribe" if not state.get("error") and state.get("audio_job") else _after_ingest(state)
+
+
+async def transcribe(state: ChatState, config: RunnableConfig) -> dict:
+    """Qwen3-ASR on the stretches with speech; it is unloaded before the inference model is loaded."""
+    settings = _settings(config)
+    job, token = state["audio_job"], state.get("lock_token")
+    audio = _host_catalog(config).audio
+    await _keep_lock(token, config, settings)
+    try:
+        async with _held(token):
+            router = _host_router(config, audio.asr.id)
+            await audio_input.unload(router)
+            segments = await audio_input.transcribe(_work_file(config, job), [tuple(r) for r in job["regions"]], router, audio)
+            await audio_input.unload(router)
+        await _drop_work_files(config)
+        note = audio_input.describe(job["name"], job["heard"], segments)
+        audio_input.remember(job["file"], note)
+        return await _heard(state, config, settings, note, token)
+    except asyncio.CancelledError:
+        await asyncio.shield(_stop_listening(token, config))
+        raise
+    except (audio_input.AudioError, OSError) as exc:
+        await _stop_listening(token, config)
+        return _fail(state, exc, "audio")
 
 
 async def route(state: ChatState, config: RunnableConfig) -> dict:
@@ -287,8 +483,13 @@ async def chat(state: ChatState, config: RunnableConfig) -> dict:
     token = state.get("lock_token")
     try:
         token = await _lock(state, config, settings)
-        messages = [{"role": "system", "content": await _prompt(settings, "system_chat.txt")},
-                    *_history(state, settings.history_turns)]
+        system = await _prompt(settings, "system_chat.txt")
+        if state.get("audio_notes"):
+            system += "\n\n" + await _prompt(settings, "system_audio.txt")
+        pictures = None
+        if settings.llm_vision and any(chat_media.image_blocks(m.content) for m in state["messages"]):
+            pictures = await asyncio.to_thread(chat_media.pictures, state["messages"], settings.llm_image_side)
+        messages = [{"role": "system", "content": system}, *_history(state, settings.history_turns, pictures)]
         async with _held(token):
             reply, thoughts = await _ask(state, settings, llm, messages, base=CHAT_TOKENS, answer_min=CHAT_ANSWER_MIN,
                                          temperature=0.6, stage="回答")
@@ -344,7 +545,7 @@ async def plan(state: ChatState, config: RunnableConfig) -> dict:
         prompt = "system_search_plan_deep.txt" if think else "system_search_plan.txt"
         schema = sa.DeepPlan if think else sa.Plan
         planner_messages = [{"role": "system", "content": await _prompt(settings, prompt)},
-                            {"role": "user", "content": question}]
+                            {"role": "user", "content": with_material(state, question)}]
         use_llm = settings.search_planner == "llm" and await llm.reachable()
         parsed, planner = None, None
         if use_llm:
@@ -796,7 +997,7 @@ async def synthesize(state: ChatState, config: RunnableConfig) -> dict:
             client, label = await _leader_client(config, settings, state)
             # Thinking tokens and full context on the router's inference model (resident or reload); proxy stays --reasoning off.
             use_router = search.get("mode") in ("resident", "reload")
-            user = sa.leader_input(search["question"], cards, refs, search if think else None)
+            user = sa.leader_input(with_material(state, search["question"]), cards, refs, search if think else None)
             if block:
                 user += f"\n\n検証済みの主張（これ以外の事実は書かない。[n] はそのまま使う）:\n{block}"
             async with _held(token):
@@ -891,6 +1092,8 @@ def _after_drop(state: ChatState) -> str:
 
 builder = StateGraph(ChatState)
 builder.add_node("ingest", ingest)
+builder.add_node("listen", listen)
+builder.add_node("transcribe", transcribe)
 builder.add_node("route", route)
 builder.add_node("chat", chat)
 builder.add_node("plan", plan)
@@ -909,8 +1112,10 @@ code_nodes.add_nodes(builder)
 control_nodes.add_nodes(builder)
 ANSWER = ["claim_extract", "synthesize", CONTROL_RECORD, END]
 builder.add_edge(START, "ingest")
-builder.add_conditional_edges("ingest", _after_ingest,
-                              ["chat", "route", "plan", "write_brief", "code_plan", "controller", END])
+BRANCHES = ["chat", "route", "plan", "write_brief", "code_plan", "controller", END]
+builder.add_conditional_edges("ingest", _after_ingest, ["listen", *BRANCHES])
+builder.add_conditional_edges("listen", _after_listen, ["transcribe", *BRANCHES])
+builder.add_conditional_edges("transcribe", _after_ingest, BRANCHES)
 builder.add_conditional_edges("route", _after_route, ["chat", "plan", "write_brief", "code_plan", END])
 builder.add_edge("chat", END)
 builder.add_conditional_edges("plan", _to_search, ["search", "synthesize", CONTROL_RECORD, END])

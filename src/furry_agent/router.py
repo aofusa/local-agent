@@ -24,6 +24,8 @@ _SEARCH_WORDS = ("検索", "調べて", "調べる", "しらべて", "ググ", "
 # Asking for a picture belongs to the image tab; the chat tab neither searches nor generates.
 _DRAW_WORDS = ("描いて", "描け", "描く", "描写して", "絵を", "イラストを", "画像を生成", "画像を作", "画像生成",
                "画像にして", "絵にして", "イラストにして", "画像化", "draw ", "illustrate")
+# With a picture attached the same words mostly talk about it (「この絵を説明して」「何が描いてありますか」): only a request to make one counts.
+_DRAW_COMMAND = re.compile(r"描いて(?!あ|い|る|ま)|描け(?!て)|画像を(生成|作)|(画像|絵|イラスト)にして|\bdraw\b|\billustrate\b", re.IGNORECASE)
 _CODE = re.compile(
     r"(コード|プログラム|スクリプト|関数|クラス|ツール|cli|api)(を|も)?(書|作|組|実装|生成)"
     r"|(コード|プログラム|スクリプト)(で|にして|化)"
@@ -124,11 +126,14 @@ def is_compound(decision: Route) -> bool:
     return len(kinds) >= 2 or (len(kinds) == 1 and bool(_CONNECTIVE.search(decision.text or "")))
 
 
-def route(text: str, has_media: bool = False, has_draft: bool = False, task: str | None = None) -> Route:
-    """``has_draft``: the thread has a writing artifact ("続き" continues it). ``task``: configurable.task."""
+def route(text: str, has_media: bool = False, has_draft: bool = False, task: str | None = None, *,
+          has_image: bool = False) -> Route:
+    """``has_draft``: the thread has a writing artifact ("続き" continues it). ``task``: configurable.task.
+    ``has_media``: an attachment the chat tab does not take (video, PDF). ``has_image``: a picture for the model to look
+    at (docs/audio-input-design.md §5.3): the message is conversation unless a prefix says otherwise."""
     text = (text or "").strip()
     if has_media:
-        return Route(TO_IMAGE_TAB, text, reason="画像や動画の添付は画像タブで受け付けます")
+        return Route(TO_IMAGE_TAB, text, reason="このタブで添付できるのは画像と音声です。動画や PDF は扱えません")
     prefix = _PREFIX.match(text)
     body = _PREFIX.sub("", text, count=1).strip() if prefix else text
     forced = prefix.group(1).lower() if prefix else TASKS.get((task or "").strip().lower(), "")
@@ -143,6 +148,8 @@ def route(text: str, has_media: bool = False, has_draft: bool = False, task: str
     if forced == TO_IMAGE_TAB:
         return Route(TO_IMAGE_TAB, body, reason="画像の依頼は画像タブで受け付けます", explicit=True)
     lowered = body.lower()
+    if has_image and not _DRAW_COMMAND.search(body):
+        return Route(CHAT, body, reason="画像について")
     if any(word in lowered for word in _DRAW_WORDS):
         return Route(TO_IMAGE_TAB, body, reason="絵を描く依頼は画像タブで受け付けます")
     match = _CODE.search(body)

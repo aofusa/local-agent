@@ -151,6 +151,10 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 実行時にモデルを自動ダウンロードするノードはありません（すべてこのスクリプトで事前に取得します）。
 
+**音声ファイルの入力と Gemma 4 E4B**（`scripts\setup-audio-models.ps1`、macOS は `scripts/setup-audio-models.sh`。任意。`setup.ps1` / `setup.sh` には含まれません）
+
+チャットタブで音声ファイルを使うときに、`setup-llm` の後で実行します。音の聞き分け（CED-base）、文字起こし（Qwen3-ASR 1.7B）、推論モデル Gemma 4 E4B を取得して SHA-256 を照合し（約 7.8GB。`-Ids audio` / `--ids audio` なら音声だけで約 2.6GB）、ルータのプリセットに節を足します。upstream の llama.cpp が無ければ入れます。終わったら LLM ルータと LangGraph を再起動します。以前の版から更新したときは、先に `uv sync` を実行します。
+
 **動画タブのノードとモデル**（`scripts\setup-video-models.ps1`、v0.14.0。`setup.ps1 -SkipVideo` で省略可。画像タブとチャットタブはこれが無くても動きます）
 
 既定の動画モデル（`.env` の `DEFAULT_VIDEO_MODEL`、空なら `config/host_models.json` の `video` の先頭）の分だけ用意します。ほかのモデルも入れるときは `-Ids wan22-i2v-a14b-q4,wan22-i2v-a14b-q3`。何度実行しても安全で、終わったら ComfyUI を再起動します。

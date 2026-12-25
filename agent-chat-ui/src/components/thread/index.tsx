@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
-import { ReactNode, useCallback, useEffect, useRef } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { ContentBlock } from "@langchain/core/messages";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -168,12 +168,42 @@ export function Thread() {
     parseAsBoolean.withDefault(false),
   );
   const [input, setInput] = useState("");
-  // local-agent: the tab is the graph. The chat tab takes text only, the image tab up to 4 images (and PDFs),
+  // local-agent: the tab is the graph. The chat tab takes one audio file, and up to 4 images when the picked model
+  // sees them (docs/audio-input-design.md); the image tab up to 4 images (and PDFs),
   // the video tab exactly one image (the start frame).
   const tab = useActiveTab();
   const isChatTab = tab === CHAT_GRAPH;
   const isVideoTab = tab === VIDEO_GRAPH;
   const isImageTab = !isChatTab && !isVideoTab;
+  const stream = useStreamContext();
+  // local-agent: the model picked for this conversation (null = the host's default, nothing is sent).
+  const [inferenceModel, setInferenceModel] = useModelChoice(
+    "inference",
+    threadId,
+  );
+  // local-agent: what the host offers (GET /models): the video tab's lengths, the chat tab's audio and vision models.
+  const { models: hostModels } = useHostModels(
+    isImageTab ? undefined : stream.apiUrl,
+  );
+  const chatModel = hostModels?.inference.find(
+    (m) => m.id === (inferenceModel || hostModels.defaults.inference),
+  );
+  // Without the list nothing is refused here: the host checks again and says why.
+  const chatSeesImages = !chatModel || chatModel.vision === true;
+  const audioInput = isChatTab ? hostModels?.audio : undefined;
+  const audioUpload = useMemo(
+    () =>
+      audioInput
+        ? {
+            apiUrl: stream.apiUrl,
+            available: audioInput.available,
+            reason: audioInput.reason,
+            maxMb: audioInput.max_mb,
+            extensions: audioInput.extensions ?? [],
+          }
+        : null,
+    [audioInput, stream.apiUrl],
+  );
   const {
     contentBlocks,
     setContentBlocks,
@@ -184,28 +214,23 @@ export function Thread() {
     dragOver,
     handlePaste,
     updateBlockMetadata,
+    uploading,
   } = useFileUpload({
-    maxImages: isVideoTab ? 1 : isChatTab ? 0 : undefined,
+    maxImages: isVideoTab ? 1 : isChatTab && !chatSeesImages ? 0 : undefined,
     allowPdf: isImageTab,
+    noImageReason: isChatTab
+      ? `${chatModel?.label ?? "このモデル"} は画像に対応していません。送信ボタンの横で、画像に対応するモデルを選んでください。`
+      : undefined,
+    audio: audioUpload,
   });
   const [firstTokenReceived, setFirstTokenReceived] = useState(false);
   const isLargeScreen = useMediaQuery("(min-width: 1024px)");
-  const stream = useStreamContext();
   const messages = stream.messages;
   const isLoading = stream.isLoading;
   // local-agent: 自動 / 速い / 思考, sent with every chat-tab run as configurable.mode.
   const [chatMode, setChatMode] = useChatMode();
-  // local-agent: the model picked for this conversation (null = the host's default, nothing is sent).
-  const [inferenceModel, setInferenceModel] = useModelChoice(
-    "inference",
-    threadId,
-  );
   const [imageModel, setImageModel] = useModelChoice("image", threadId);
   const [videoModel, setVideoModel] = useModelChoice("video", threadId);
-  // local-agent: the video tab's length choices come from the host (GET /models "video_options").
-  const { models: hostModels } = useHostModels(
-    isVideoTab ? stream.apiUrl : undefined,
-  );
   const videoOptions = isVideoTab ? (hostModels?.video_options ?? null) : null;
   const [videoSeconds, setVideoSeconds] = useVideoSeconds(videoOptions);
   const runConfig = isChatTab
@@ -255,6 +280,13 @@ export function Thread() {
       input,
     );
   const needsImage = isVideoTab && !hasImage && !isRefetch;
+  const uploadLabel = isVideoTab
+    ? "Upload Image"
+    : isImageTab
+      ? "Upload PDF or Image"
+      : chatSeesImages
+        ? "Upload Audio or Image"
+        : "Upload Audio";
 
   // local-agent: attachments belong to one tab (they were sent from the chat tab too, where only the button was
   // hidden): a switch drops them, except the image the 「この画像を動画にする」 hand-off carries to the video tab.
@@ -339,6 +371,10 @@ export function Thread() {
     e.preventDefault();
     if ((input.trim().length === 0 && contentBlocks.length === 0) || isLoading)
       return;
+    if (uploading) {
+      toast.error("音声を送っています。終わってから送信してください。");
+      return;
+    }
     if (needsImage) {
       toast.error("動画にする画像を 1 枚添付してください。");
       return;
@@ -646,7 +682,7 @@ export function Thread() {
                         }}
                         placeholder={
                           isChatTab
-                            ? "メッセージ（/search で検索、/write で文章、/code でプログラム）"
+                            ? "メッセージ（/search で検索、/write で文章、/code でプログラム。音声や画像も添付できます）"
                             : isVideoTab
                               ? "動かし方を日本語で（画像を 1 枚添付。空なら自然な動き）"
                               : "描きたい内容を日本語で（画像は 4 枚まで添付できます）"
@@ -686,17 +722,16 @@ export function Thread() {
                         )}
                         <Label
                           htmlFor="file-input"
-                          className={cn(
-                            "flex shrink-0 cursor-pointer items-center gap-2",
-                            isChatTab && "hidden",
-                          )}
-                          title={
-                            isVideoTab ? "Upload Image" : "Upload PDF or Image"
-                          }
+                          className="flex shrink-0 cursor-pointer items-center gap-2"
+                          title={uploadLabel}
                         >
-                          <Plus className="size-5 text-gray-600" />
+                          {uploading ? (
+                            <LoaderCircle className="size-5 animate-spin text-gray-600" />
+                          ) : (
+                            <Plus className="size-5 text-gray-600" />
+                          )}
                           <span className="text-sm whitespace-nowrap text-gray-600 max-sm:sr-only">
-                            {isVideoTab ? "Upload Image" : "Upload PDF or Image"}
+                            {uploadLabel}
                           </span>
                         </Label>
                         <input
@@ -705,9 +740,24 @@ export function Thread() {
                           onChange={handleFileUpload}
                           multiple={!isVideoTab}
                           accept={
-                            isVideoTab
-                              ? "image/jpeg,image/png,image/gif,image/webp"
-                              : "image/jpeg,image/png,image/gif,image/webp,application/pdf"
+                            isImageTab
+                              ? "image/jpeg,image/png,image/gif,image/webp,application/pdf"
+                              : isVideoTab
+                                ? "image/jpeg,image/png,image/gif,image/webp"
+                                : [
+                                    "audio/*",
+                                    ...(audioUpload?.extensions ?? []).map(
+                                      (e) => `.${e}`,
+                                    ),
+                                    ...(chatSeesImages
+                                      ? [
+                                          "image/jpeg",
+                                          "image/png",
+                                          "image/gif",
+                                          "image/webp",
+                                        ]
+                                      : []),
+                                  ].join(",")
                           }
                           className="hidden"
                         />
@@ -741,6 +791,7 @@ export function Thread() {
                               }
                               disabled={
                                 isLoading ||
+                                uploading ||
                                 (!input.trim() && contentBlocks.length === 0) ||
                                 needsImage
                               }

@@ -20,14 +20,14 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import MessagesState
 
-from furry_agent import bonsai_worker, claim_verify as cv
+from furry_agent import bonsai_worker, chat_media, claim_verify as cv
 from furry_agent.bonsai_worker import Ledger, LlamaServer
 from furry_agent.bonsai_select import Selection
 from furry_agent.comfy_client import ComfyClient
 from furry_agent.config import ChatSettings, env_float, env_int
 from furry_agent.job_lock import JobLockBusy, job_lock
 from furry_agent.llm_client import LlamaRouter, RemoteLLM
-from furry_agent.model_catalog import InferenceModel, ModelChoiceError, load_catalog, requested_id, resolve_inference
+from furry_agent.model_catalog import CatalogError, InferenceModel, ModelChoiceError, load_catalog, requested_id, resolve_inference
 from furry_agent.modes import THINK
 
 log = logging.getLogger("furry_agent.chat")
@@ -81,6 +81,11 @@ class ChatState(MessagesState):
     # When this message's work began (epoch seconds): set by ingest, and again when a run resumes after the
     # user's approval, so the response time under a reply never counts the time spent waiting for the user.
     started_at: float
+    # Attached audio (docs/audio-input-design.md §5.1): the work of this run, its result (shown with the reply), and
+    # every recording of the thread as text (message id -> note), so a later question needs no second pass.
+    audio_job: dict[str, Any]
+    audio_note: dict[str, Any] | None
+    audio_notes: dict[str, str]
 
 
 CONTROL_RECORD = "controller_record"
@@ -127,9 +132,11 @@ def with_inference(settings: ChatSettings, model: InferenceModel | None) -> Chat
         url, name, key = model.endpoint.resolved()
         return replace(settings, llm_url=url, llm_model=name, llm_ctx=model.context, llm_thinking=model.thinks,
                        inference_model=model.id, inference_label=model.label,
-                       llm_remote_kind=model.endpoint.kind, llm_api_key=key)
+                       llm_remote_kind=model.endpoint.kind, llm_api_key=key, llm_vision=model.vision,
+                       llm_image_side=model.image_side)
     return replace(settings, llm_model=model.id, llm_ctx=model.context, llm_thinking=model.thinks,
-                   inference_model=model.id, inference_label=model.label, llm_remote_kind="", llm_api_key="")
+                   inference_model=model.id, inference_label=model.label, llm_remote_kind="", llm_api_key="",
+                   llm_vision=model.vision, llm_image_side=model.image_side)
 
 
 def make_llm(settings: ChatSettings, timeout_s: float | None = None) -> LlamaRouter:
@@ -184,8 +191,30 @@ async def check_router_model(config: RunnableConfig | None, settings: ChatSettin
 
 
 def _settings(config: RunnableConfig | None) -> ChatSettings:
-    base = _conf(config).get("chat_settings") or ChatSettings.from_env()
-    return with_inference(base, inference_choice(config))
+    base = _host_settings(config)
+    model = inference_choice(config)
+    if model is None and base.llm_model:
+        # No model was picked: the router's LLM_MODEL answers, and the catalog knows whether it sees images.
+        with contextlib.suppress(CatalogError):
+            known = _host_catalog(config).inference.get(base.llm_model)
+            if known is not None and not known.remote:
+                return replace(base, llm_vision=known.vision, llm_image_side=known.image_side)
+    return with_inference(base, model)
+
+
+def _host_settings(config: RunnableConfig | None) -> ChatSettings:
+    """The settings before a model is picked: llm_url is this host's router, also when the model is on another host."""
+    return _conf(config).get("chat_settings") or ChatSettings.from_env()
+
+
+def _host_catalog(config: RunnableConfig | None):
+    return _conf(config).get("host_catalog") or load_catalog(cached=True)
+
+
+def _host_router(config: RunnableConfig | None, model: str = "") -> LlamaRouter:
+    """This host's router, whatever model answers: the audio models run there (tests: configurable.host_router)."""
+    base = _host_settings(config)
+    return _conf(config).get("host_router") or LlamaRouter(base.llm_url, model, base.idle_timeout_s)
 
 
 def _llm(config: RunnableConfig | None, settings: ChatSettings) -> LlamaRouter:
@@ -226,6 +255,12 @@ def _text_of(message) -> tuple[str, bool]:
     return "\n".join(texts).strip(), media
 
 
+def with_material(state: ChatState, text: str) -> str:
+    """A tool's request together with the recording it is about (nothing is added without one)."""
+    material = (state.get("route") or {}).get("material")
+    return f"{text}\n\n{material}" if material else text
+
+
 def _last_human(state: ChatState):
     for message in reversed(state["messages"]):
         if isinstance(message, HumanMessage) or getattr(message, "type", None) == "human":
@@ -233,16 +268,31 @@ def _last_human(state: ChatState):
     return None
 
 
-def _history(state: ChatState, turns: int) -> list[dict]:
-    """Text-only human/ai turns of this thread (progress text, trace and thinking data are not sent back)."""
+def _history(state: ChatState, turns: int, pictures: dict[str, list[str]] | None = None) -> list[dict]:
+    """The human/ai turns of this thread (progress text, trace and thinking data are not sent back). A recording is
+    the note it was turned into. ``pictures`` (message id -> data URLs, chat_media.pictures) are sent as images;
+    without them an image is only named."""
     out = []
     progress = state.get("progress_id")
+    notes = state.get("audio_notes") or {}
     for message in state["messages"]:
         kind = getattr(message, "type", None)
         if kind not in ("human", "ai") or (progress and getattr(message, "id", None) == progress):
             continue  # this run's own progress text is not a turn of the conversation
         text, _ = _text_of(message)
-        if text:
+        shown: list[str] = []
+        if kind == "human":
+            note = notes.get(str(getattr(message, "id", "") or ""))
+            if note:
+                text = "\n\n".join(t for t in (text, note) if t)
+            shown = (pictures or {}).get(str(getattr(message, "id", "") or ""), [])
+            hidden = len(chat_media.image_blocks(message.content)) - len(shown)
+            if hidden > 0:
+                text = "\n".join(t for t in ("［画像］" * hidden, text) if t)
+        if shown:
+            out.append({"role": "user", "content": [*({"type": "image_url", "image_url": {"url": url}} for url in shown),
+                                                    {"type": "text", "text": text[:HISTORY_CHARS]}]})
+        elif text:
             out.append({"role": "user" if kind == "human" else "assistant", "content": text[:HISTORY_CHARS]})
     return out[-turns * 2:]
 
@@ -274,6 +324,8 @@ def _kwargs(state: ChatState, trace: dict | None = None, *, thinking: bool = Fal
         out["model_info"] = state["model_info"]
     if task:
         out["task_trace"] = task
+    if state.get("audio_note"):
+        out["audio_trace"] = chat_media.audio_trace(state["audio_note"])
     claims = claim_trace(state)
     if claims:
         out["claim_trace"] = claims
@@ -434,11 +486,23 @@ async def _held(token: str | None):
                 await task
 
 
+IMAGE_TOKENS = 1024  # a cautious estimate of one shrunk image (Gemma about 280, Qwen about 600 at 768 px)
+
+
+def _parts(content) -> tuple[str, int]:
+    """(text, number of images) of a message's content."""
+    if not isinstance(content, list):
+        return str(content or ""), 0
+    return ("\n".join(p.get("text") or "" for p in content if p.get("type") == "text"),
+            sum(1 for p in content if p.get("type") == "image_url"))
+
+
 def prompt_tokens(messages: list[dict]) -> int:
     """A cautious token estimate: ~1 token per Japanese character, ~1 per 3.5 ASCII characters."""
     total = 0
     for message in messages:
-        text = str(message.get("content") or "")
+        text, images = _parts(message.get("content"))
+        total += images * IMAGE_TOKENS
         ascii_ = sum(1 for ch in text if ord(ch) < 128)
         total += (len(text) - ascii_) + ascii_ // 3 + 8
     return total
@@ -477,8 +541,12 @@ def fit_messages(messages: list[dict], budget: int) -> list[dict]:
     if prompt_tokens(out) > budget and out:
         last = dict(out[-1])
         over = prompt_tokens(out) - budget
-        text = str(last.get("content") or "")
-        last["content"] = text[min(len(text), over + 16):]
+        text, _ = _parts(last.get("content"))
+        kept = text[min(len(text), over + 16):]
+        if isinstance(last.get("content"), list):
+            last["content"] = [*(p for p in last["content"] if p.get("type") != "text"), {"type": "text", "text": kept}]
+        else:
+            last["content"] = kept
         out[-1] = last
     return out
 

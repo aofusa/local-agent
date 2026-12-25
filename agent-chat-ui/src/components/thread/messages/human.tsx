@@ -6,7 +6,9 @@ import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { BranchSwitcher, CommandBar } from "./shared";
 import { MultimodalPreview } from "@/components/thread/MultimodalPreview";
-import { isBase64ContentBlock } from "@/lib/multimodal-utils";
+import { ContentBlock } from "@langchain/core/messages";
+import { isAudioBlock, isBase64ContentBlock } from "@/lib/multimodal-utils";
+import { CHAT_GRAPH, useActiveTab } from "../mode-tabs";
 
 function EditableContent({
   value,
@@ -45,6 +47,7 @@ export function HumanMessage({
   const meta = thread.getMessagesMetadata(message);
   const parentCheckpoint = meta?.firstSeenState?.parent_checkpoint;
 
+  const isChatTab = useActiveTab() === CHAT_GRAPH;
   const [isEditing, setIsEditing] = useState(false);
   const [value, setValue] = useState("");
   const contentString = getContentString(message.content);
@@ -52,7 +55,22 @@ export function HumanMessage({
   const handleSubmitEdit = () => {
     setIsEditing(false);
 
-    const newMessage: Message = { type: "human", content: value };
+    // local-agent: in the chat tab an edited question keeps its recording and images (it asks about them).
+    const attached =
+      isChatTab && Array.isArray(message.content)
+        ? (message.content as { type: string }[]).filter(
+            (block) => block.type !== "text",
+          )
+        : [];
+    const newMessage: Message = {
+      type: "human",
+      content: attached.length
+        ? ([
+            ...(value.trim() ? [{ type: "text", text: value }] : []),
+            ...attached,
+          ] as Message["content"])
+        : value,
+    };
     thread.submit(
       { messages: [newMessage] },
       {
@@ -94,11 +112,11 @@ export function HumanMessage({
               <div className="flex flex-wrap items-end justify-end gap-2">
                 {message.content.reduce<React.ReactNode[]>(
                   (acc, block, idx) => {
-                    if (isBase64ContentBlock(block)) {
+                    if (isBase64ContentBlock(block) || isAudioBlock(block)) {
                       acc.push(
                         <MultimodalPreview
                           key={idx}
-                          block={block}
+                          block={block as ContentBlock.Multimodal.Data}
                           size="md"
                         />,
                       );

@@ -32,6 +32,11 @@
 | [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) | Qwen3 0.6B（Anima のテキストエンコーダ）、qwen_image_vae | `setup-image-models.ps1` / `.sh` | circlestone-labs Non-Commercial License（非商用） |
 | Wulver（Krea 2 の派生、[Civitai](https://civitai.com/models/2881657)）、Indigo Furry Mix Anima（[Civitai](https://civitai.com/models/2787288)） | 拡散モデル | 事前準備（手動） | それぞれ元のモデルのライセンス（Krea 2 Community License、Anima の非商用ライセンス）と配布ページの条件 |
 | [ml-explore/mlx-lm](https://github.com/ml-explore/mlx-lm) | macOS の MLX での推論（`tools/mlx/.venv`） | `setup-mlx.sh`（v0.12.0） | MIT |
+| [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) | 音声の文字起こし | `setup-audio-models.ps1` / `.sh` | Apache-2.0 |
+| [k2-fsa/sherpa-onnx-ced-base-audio-tagging-2024-04-19](https://huggingface.co/k2-fsa/sherpa-onnx-ced-base-audio-tagging-2024-04-19) | 音の聞き分け（CED-base の ONNX 版） | `setup-audio-models.ps1` / `.sh` | モデルページにライセンスの表示なし |
+| [SC117/gemma-4-E4B-it-heretic-QAT-GGUF](https://huggingface.co/SC117/gemma-4-E4B-it-heretic-QAT-GGUF) | 推論モデル Gemma 4 E4B の検閲解除版 | `setup-audio-models.ps1` / `.sh` | Apache-2.0 |
+| [PyAV](https://github.com/PyAV-Org/PyAV) | 音声の変換。配布物は FFmpeg の共有ライブラリを同梱 | `uv sync` | BSD-3-Clause。同梱の FFmpeg は LGPL v3 以降（19.1.0 の Windows 版で、ライブラリ自身が返す表示を確認） |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | CED-base の実行 | `uv sync` | Apache-2.0 |
 | MLX 版の LLM（例 [AutisticAF/Huihui-Qwen3.8-27B-abliterated-mlx-4Bit](https://huggingface.co/AutisticAF/Huihui-Qwen3.8-27B-abliterated-mlx-4Bit)） | macOS で MLX を優先するときのモデル | `setup-mlx.sh --models`（任意） | Apache-2.0（配布ページで確認） |
 | [Homebrew の tor](https://formulae.brew.sh/formula/tor)、PrismML fork の macOS arm64 版 | macOS の Tor と llama-server | `setup-tor.sh`、`setup-llamacpp.sh` | BSD-3-Clause、MIT |
 | [city96/ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) | ComfyUI カスタムノード（Wan 2.2 の GGUF を PyTorch で読む）と依存の [gguf](https://pypi.org/project/gguf/) | `setup-video-models.ps1`（v0.14.0） | Apache-2.0（gguf は MIT） |

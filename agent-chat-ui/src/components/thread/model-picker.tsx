@@ -17,6 +17,8 @@ export interface HostModel {
   reason: string;
   context?: number;
   thinking?: boolean;
+  // An inference model that sees images (the chat tab attaches them only for these).
+  vision?: boolean;
   family?: string;
   family_label?: string;
   ckpt_name?: string;
@@ -33,6 +35,15 @@ export interface VideoOptions {
   choices: number[];
 }
 
+// Audio files in the chat tab (docs/audio-input-design.md): whether this host can hear them, and its limits.
+export interface AudioInput {
+  available: boolean;
+  reason: string;
+  max_seconds?: number;
+  max_mb?: number;
+  extensions?: string[];
+}
+
 export interface HostModels {
   defaults: { inference: string; image: string; video?: string };
   inference: HostModel[];
@@ -40,6 +51,7 @@ export interface HostModels {
   // Hosts before the video tab send neither.
   video?: HostModel[];
   video_options?: VideoOptions;
+  audio?: AudioInput;
 }
 
 const STORAGE_PREFIX = "cirka.";

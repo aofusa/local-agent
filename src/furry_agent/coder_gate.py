@@ -41,7 +41,7 @@ from furry_agent.job_lock import job_lock
 from furry_agent.llm_client import LlamaRouter, idle_timeout
 from furry_agent.model_catalog import (CatalogError, ModelChoiceError, default_ids, load_catalog, requested_id,
                                        resolve_inference)
-from furry_agent.media_api import video_endpoint
+from furry_agent.media_api import audio_endpoint, audio_upload_endpoint, video_endpoint
 from furry_agent.models_api import models_endpoint
 from furry_agent.router import CHAT, Route as ChatRoute
 
@@ -415,4 +415,6 @@ async def health_endpoint(request: Request):
 app = Starlette(routes=[Route("/coder/turn", turn_endpoint, methods=["POST"]),
                         Route("/coder/health", health_endpoint, methods=["GET"]),
                         Route("/models", models_endpoint, methods=["GET"]),
-                        Route("/media/video/{name}", video_endpoint, methods=["GET"])])
+                        Route("/media/video/{name}", video_endpoint, methods=["GET"]),
+                        Route("/media/audio", audio_upload_endpoint, methods=["POST"]),
+                        Route("/media/audio/{name}", audio_endpoint, methods=["GET"])])

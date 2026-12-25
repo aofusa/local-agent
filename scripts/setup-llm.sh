@@ -83,7 +83,7 @@ sections=json.load(sys.stdin)
 for s in sections:
     if "skipped" in s: print("skip", s["skipped"]["id"], s["skipped"]["reason"], file=sys.stderr)
     else: print("ok", s["id"], s["settings"].get("engine", "llamacpp"), "ctx", s["settings"].get("ctx-size"), file=sys.stderr)
-ids=[s["id"] for s in sections if "id" in s]
+ids=[s["id"] for s in sections if "id" in s and s.get("role") != "audio"]  # the speech recogniser cannot write tags
 print(ids[0] if ids else "")')"
 [ -n "$first" ] || die "使える推論モデルがありません（setup-search-models.sh で Bonsai を、--source-model で Qwen を入れてください）"
 # The MLX-first router only when a model really runs on MLX; GGUF-only presets keep llama-server's own router.

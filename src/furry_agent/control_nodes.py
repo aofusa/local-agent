@@ -32,7 +32,7 @@ from furry_agent.bonsai_select import SelectionError
 from furry_agent.bonsai_worker import WorkerError
 from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, _cleanup, _fail, _final, _held, _kwargs,
                                      _last_human, _leaders, _llm, _lock, _progress, _prompt, _settings,
-                                     _text_of, capped, leader_label, log)
+                                     _text_of, capped, leader_label, log, with_material)
 from furry_agent.chat_models import _leader
 from furry_agent import writing
 from furry_agent.config import ChatSettings, env_int
@@ -248,7 +248,9 @@ def _own(state: ChatState, **changes) -> dict:
 
 def _request(state: ChatState) -> str:
     human = _last_human(state)
-    return _text_of(human)[0] if human is not None else ""
+    written = _text_of(human)[0] if human is not None else ""
+    # A message that is only a recording asks with its words; with text, what was heard goes along as material.
+    return with_material(state, written or (state.get("audio_note") or {}).get("transcript", ""))
 
 
 async def _decide(state: ChatState, config: RunnableConfig, settings: ChatSettings, token: str,

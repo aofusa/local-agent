@@ -18,7 +18,8 @@ from starlette.responses import JSONResponse
 
 from furry_agent.comfy_client import ComfyClient
 from furry_agent.llm_client import LlamaRouter, RemoteLLM, remote_error
-from furry_agent.model_catalog import (VIDEO_LOADERS, CatalogError, HostCatalog, InferenceModel, default_ids,
+from furry_agent.media_api import AUDIO_TYPES
+from furry_agent.model_catalog import (VIDEO_LOADERS, CatalogError, HostCatalog, InferenceModel, audio_unavailable, default_ids,
                                        image_unavailable, inference_unavailable, load_catalog, video_unavailable)
 from furry_agent.templates import TemplateError, load_map
 from furry_agent.video_plan import VideoRequestError, VideoSettings, video_options
@@ -111,6 +112,7 @@ async def describe(catalog: HostCatalog, *, llm_url: str, comfy: ComfyClient) ->
         _router_models(llm_url), _comfy_files(comfy, families, video_families), *(_remote_models(m) for m in remotes))
     remote = {m.id: answer for m, answer in zip(remotes, answers)}
     no_inference = await asyncio.to_thread(inference_unavailable, catalog, router, remote)
+    no_audio = await asyncio.to_thread(audio_unavailable, catalog, router)
     no_image = image_unavailable(catalog, maps, files, loras)
     no_video = video_unavailable(catalog, maps, files, loras, nodes)
     return {
@@ -132,6 +134,10 @@ async def describe(catalog: HostCatalog, *, llm_url: str, comfy: ComfyClient) ->
                    "loras": m.lora_text, "available": m.id not in no_video, "reason": no_video.get(m.id, "")}
                   for m in catalog.video.values()],
         "video_options": video_options(_video_settings()),
+        # Audio files in the chat tab (docs/audio-input-design.md): whether this host can hear them, and the limits.
+        "audio": {"available": not no_audio, "reason": no_audio,
+                  **({"max_seconds": catalog.audio.max_seconds, "max_mb": catalog.audio.max_mb,
+                      "extensions": list(AUDIO_TYPES)} if catalog.audio else {})},
     }
 
 
