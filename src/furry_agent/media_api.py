@@ -81,7 +81,16 @@ async def audio_endpoint(request: Request):
 
 
 async def audio_upload_endpoint(request: Request):
-    """Store the body as outputs/audio/<uuid>.<extension>. Over the limit it is refused, never cut."""
+    stored = await receive_audio(request, Path(getattr(request.app.state, "audio_dir", None) or audio_dir()))
+    if isinstance(stored, JSONResponse):
+        return stored
+    return JSONResponse({"url": f"{AUDIO_URL}{stored.name}", "mimeType": AUDIO_TYPES[stored.suffix[1:]],
+                         "size": stored.stat().st_size})
+
+
+async def receive_audio(request: Request, folder: Path) -> Path | JSONResponse:
+    """Store the body as <folder>/<uuid>.<extension> (the extension of ``?name=``); a JSONResponse says why not. Over
+    the limit it is refused, never cut."""
     try:
         catalog = getattr(request.app.state, "host_catalog", None) or await asyncio.to_thread(load_catalog)
     except CatalogError as exc:
@@ -97,7 +106,6 @@ async def audio_upload_endpoint(request: Request):
                               "code": "too_large"}, status_code=413)
     if (request.headers.get("content-length") or "0").isdigit() and int(request.headers.get("content-length") or 0) > limit:
         return too_large
-    folder = Path(getattr(request.app.state, "audio_dir", None) or audio_dir())
     await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}.{extension}"
     part = folder / f"{name}.part"
@@ -125,4 +133,4 @@ async def audio_upload_endpoint(request: Request):
         await asyncio.to_thread(out.close)
         if not kept:
             await asyncio.to_thread(part.unlink, missing_ok=True)
-    return JSONResponse({"url": f"{AUDIO_URL}{name}", "mimeType": AUDIO_TYPES[extension], "size": size})
+    return folder / name

@@ -268,7 +268,12 @@ async def _acquire(settings: ChatSettings, comfy_config: dict | None) -> AsyncIt
     while True:
         token = job_lock.try_acquire("coder")
         if token:
-            if not await _image_tab_busy(comfy_config, settings):
+            try:
+                busy = await _image_tab_busy(comfy_config, settings)
+            except BaseException:  # stopped while asking: the caller never sees this token
+                job_lock.release(token)
+                raise
+            if not busy:
                 yield token
                 return
             job_lock.release(token)
