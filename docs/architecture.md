@@ -21,8 +21,9 @@ src/furry_agent/claim_verify.py       主張の突き合わせ: EvidenceCard / C
 src/furry_agent/claim_nodes.py        主張の抽出 → 判定 → （統合）→ 監査 → 削除のノード
 src/furry_agent/control_nodes.py      自律モード（controller → 道具の流れ → controller_record → finish）。判断の JSON、予算、重複の禁止
 src/furry_agent/coder_gate.py         cirka 向けの POST /coder/turn（ルータの 27B の tool calling を SSE で返す。ツールは実行しない）。coder_app.py が langgraph.json の http.app
+src/furry_agent/coder_audio.py        cirka 向けの POST /coder/audio（音声を文にして SSE で返す。処理の後に音声を消す）。coder_app.py が coder_gate の app に足す
 prompts/chat/controller.txt           自律モードの判断の system prompt
-client/                               クライアント側の CUI（Rust。実行ファイル名 cirka）。src/agent.rs（ループ）、tools/（ローカルのツールとホストの検索・画像）、host.rs、policy.rs（許可と auto の確認一覧）、context.rs、session.rs、tui.rs（画面）、art.rs / art_data.rs（ロゴの絵）
+client/                               クライアント側の CUI（Rust。実行ファイル名 cirka）。src/agent.rs（ループ）、tools/（ローカルのツールとホストの検索・画像）、host.rs、audio.rs（/audio）、policy.rs（許可と auto の確認一覧）、context.rs、session.rs、tui.rs（画面）、art.rs / art_data.rs（ロゴの絵）
 docs/logo/                            cirka のロゴ（cirka-icon / cirka-logo / cirka-design の JPG と、icon / logo / image の SVG）
 scripts/gen_cirka_art.py              docs/logo の JPG から cirka のロゴの絵（client/src/art_data.rs）を作る
 scripts/build-cirka.ps1               cirka のリリースビルドと zip（dist/）
@@ -175,6 +176,7 @@ LLM の部分（`llm_backend`、`llm_backend_vision`、`user_prompt`、`ref_imag
   `[furry_ja] LLM router verified unloaded before checkpoint/KSampler`。
 - 動画タブ: `logs\furry_agent.log` に `video request`（モデル、開始画像の大きさ、指示の字数。指示の本文は残しません）、`video submitted`（prompt_id、大きさ、フレーム数、seed、LoRA）、`video prompt`（positive）、`video te / unet_high / unet_low loaded ... LLM router unloaded=[True]`、`video release_* alive_before=… diffusion_before=… free_vram=… free_ram=…`、`video saved`。ComfyUI のコンソールに `[furry_ja] video model … loaded after the previous stage`、`[furry_ja] release …: alive before=… after=…`。
 - `/coder/turn`（cirka）: LangGraph のコンソールに `coder turn mode=… messages=… tools=… calls=… finish=… tokens=… seconds=…` だけを出します（会話やファイルの中身は残しません）。
+- `/coder/audio`（cirka）: 同じく `coder audio seconds=… stretches=… chars=… sounds=… took=…` だけを出します（ファイル名と文字起こしは残しません）。
 - cirka: 利用者の PC の `%LOCALAPPDATA%\cirka\sessions`（macOS / Linux は `~/.local/share/cirka/sessions`）にセッションを JSON Lines で残します（ツールの結果を含む。`/forget` で削除）。
 
 ## 開発

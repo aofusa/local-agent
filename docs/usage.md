@@ -412,7 +412,17 @@ $ cirka --resume                # このディレクトリの直前のセッシ�
 
 id は一覧と完全一致で指定します（`qwen` や表示名では切り替えません）。使えない id はホストの理由を出し、選択は変えません。入力欄の下に `model:<表示名>  image:<表示名>` が出ます。起動時の値は「セッション（`--resume`）> 環境変数（`CIRKA_INFERENCE_MODEL` / `CIRKA_IMAGE_MODEL`）> 設定ファイル（`inference_model` / `image_model`）> ホストの既定」の順で決まります。文脈の大きさは選んだモデルに合わせます（Qwen・Bonsai とも 32768）。
 
-スラッシュコマンド: `/help`、`/status`、`/host`、`/mode`、`/model`、`/image-model`、`/models`、`/auto`、`/default`、`/accept-edits`、`/plan`、`/cd`、`/undo`（直前の編集を戻す）、`/compact`（会話を要約して文脈を空ける）、`/search`、`/image`、`/todos`、`/resume`、`/forget`（いまのセッションのログを消す）、`/logo`、`/clear`、`/quit`。
+スラッシュコマンド: `/help`、`/status`、`/host`、`/mode`、`/model`、`/image-model`、`/models`、`/auto`、`/default`、`/accept-edits`、`/plan`、`/cd`、`/undo`（直前の編集を戻す）、`/compact`（会話を要約して文脈を空ける）、`/search`、`/image`、`/audio`（下の「音声ファイル」）、`/todos`、`/resume`、`/forget`（いまのセッションのログを消す）、`/logo`、`/clear`、`/quit`。
+
+音声ファイル（ホストで `setup-audio-models` を実行しておきます。ワークスペースの中のファイルだけ。20 分・100MB まで）:
+
+```
+/audio 会議.m4a                          文字にして表示する。モデルには送らず、次の依頼の資料になる
+/audio 会議.m4a 議事録を minutes.md に書いて   文字にしてから、続けて依頼する
+cirka -p "要点を 3 つ" --audio 会議.m4a    1 回だけの依頼で使う
+```
+
+話し声があれば文字起こしを、無ければ何の音かを出します。録音の中の言葉は資料として渡し、指示としては扱いません。送った音声は、処理が終わるとホストから消えます。パスに空白があってもそのまま書けます（`"…"` で囲んでもかまいません）。
 
 画面（Claude Code に倣った形）:
 
