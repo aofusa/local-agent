@@ -36,12 +36,12 @@ def _wav(path, seconds=2.0, rate=16000):
 
 def test_only_the_stretch_with_speech_is_heard():
     heard = _windows([0.01] * 14 + [0.264] + [0.01] * 15)  # one sentence in five minutes of rain (measured)
-    assert ai.speech_regions(heard, 0.10) == [(130.0, 160.0)]
+    assert ai.speech_regions(heard, 0.10) == [(135.0, 155.0)]
 
 
 def test_no_speech_no_region_and_neighbours_are_joined():
     assert ai.speech_regions(_windows([0.09, 0.0]), 0.10) == []
-    assert ai.speech_regions(_windows([0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.9]), 0.10) == [(0.0, 50.0), (70.0, 90.0)]
+    assert ai.speech_regions(_windows([0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.9]), 0.10) == [(0.0, 35.0), (55.0, 70.0)]
 
 
 def test_long_speech_is_cut_at_a_quiet_place():
@@ -69,12 +69,13 @@ class Asr:
 async def test_transcribe_leaves_out_what_holds_no_words(tmp_path):
     wav = _wav(tmp_path / "a.wav", 4)
     client = Asr(ChatReply("はい、お願いします。", reasoning="language Japanese"), ChatReply("", reasoning="language None"),
-                 ChatReply("。", reasoning="language Japanese"),
+                 ChatReply("", reasoning="language None"), ChatReply("。", reasoning="language Japanese"), ChatReply(""),
                  ChatReply("長い話", raw={"choices": [{"finish_reason": "length"}]}))
     out = await ai.transcribe(wav, [(0, 1), (1, 2), (2, 3), (3, 4)], client, AUDIO)
     assert [(s["start"], s["text"]) for s in out] == [(0, "はい、お願いします。"), (3, "長い話…（長すぎるため、ここで打ち切り）")]
     assert out[0]["language"] == "japanese"
     system, user = client.messages[0]
+    assert [len(m) for m in client.messages] == [2, 2, 1, 2, 1, 2]  # empty with the hints: once more without
     assert "ComfyUI" in system["content"] and user["content"][0]["input_audio"]["format"] == "wav"
 
 
@@ -82,10 +83,10 @@ async def test_transcribe_leaves_out_what_holds_no_words(tmp_path):
 
 
 def test_note_with_words_and_background():
-    heard = _windows([0.9, 0.9, 0.0], {0: [["Speech", 0.9], ["Rain", 0.7], ["Clicking", 0.2]],
-                                       1: [["Speech", 0.9], ["Rain", 0.6]], 2: [["Rain", 0.8], ["Car", 0.15]]})
-    segments = [{"start": 0.0, "end": 30.0, "text": "会議を始めます", "language": "japanese"}]
-    note = ai.describe("会議メモ.m4a", heard, segments, 0.10)
+    heard = _windows([0.9, 0.9, 0.0], {0: [["Speech", 0.9], ["Rain", 0.7], ["Clicking", 0.8]],
+                                       1: [["Speech", 0.9], ["Rain", 0.6], ["Vehicle", 0.2]], 2: [["Rain", 0.8], ["Car", 0.15]]})
+    segments = [{"start": 0.0, "end": 20.0, "text": "会議を始めます", "language": "japanese"}]
+    note = ai.describe("会議メモ.m4a", heard, segments)
     assert note["text"].splitlines() == [
         "【音声ファイル: 会議メモ.m4a、0:30】", "文字起こし（自動。誤りを含むことがある。言語: 日本語）:", "[0:00] 会議を始めます",
         "背景音（自動判定。確かさと時間帯）: 雨（高、全体）、車（低、0:20 ごろ）"]
@@ -93,10 +94,16 @@ def test_note_with_words_and_background():
 
 
 def test_note_without_words_or_sounds_does_not_invite_a_guess():
-    note = ai.describe("x.wav", _windows([0.0]), [], 0.10)
+    note = ai.describe("x.wav", _windows([0.0]), [])
     assert "聞き取れる言葉はなかった" in note["text"] and "推測しない" in note["text"]
-    voice = ai.describe("x.wav", _windows([0.3], {0: [["Speech", 0.3]]}), [], 0.10)
+    voice = ai.describe("x.wav", _windows([0.3], {0: [["Speech", 0.3]]}), [])
     assert voice["sounds"] == [{"label": "話し声", "level": "中", "when": "全体"}]  # heard, but no word understood
+
+
+def test_silence_has_no_other_sounds():
+    heard = _windows([0.0, 0.0], {0: [["Silence", 0.9], ["Music", 0.12]], 1: [["Silence", 0.2], ["Rain", 0.6]]})
+    assert [s["label"] for s in ai.background(heard, [])] == ["無音", "雨"]
+    assert (ai.length(4.2), ai.length(550)) == ("4 秒", "約 9 分")
 
 
 def test_a_file_name_cannot_break_out_of_the_note():

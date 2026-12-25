@@ -38,15 +38,17 @@ log = logging.getLogger("furry_agent.audio")
 
 WORKER = Path(__file__).with_name("audio_worker.py")
 WORKER_TIMEOUT_S = 600.0  # 5 minutes of audio take about 2 seconds
-PAD_S = 10.0  # heard before and after a stretch with speech: the recogniser needs the context
+PAD_S = 5.0  # heard before and after a stretch with speech; in a longer one a single short sentence is missed
 MAX_REGION_S = 300.0  # longer stretches are cut where it is quiet
 HIGH, MIDDLE = 0.50, 0.25  # 高 / 中 / 低 (from the worker's 0.10)
 MAX_SOUNDS = 6
 VOICE = {"Speech", "Male speech, man speaking", "Female speech, woman speaking", "Narration, monologue", "Conversation",
          "Child speech, kid speaking", "Speech synthesizer", "Singing"}
-# Reported by mistake while somebody speaks: believed there only when the tagger is sure.
-DOUBTFUL = {"Clicking", "Tick", "White noise", "Pink noise", "Static", "Noise", "Sound effect", "Field recording",
-            "Inside, small room", "Inside, large room or hall", "Silence", "Singing"}
+# Reported while somebody speaks in a clean recording too, up to 0.84 (measured on 40 clips): never believed there. The
+# other classes were at most 0.21 in those clips, so there a sound needs MIDDLE.
+DOUBTFUL = {"Clicking", "Tick", "Typing", "Computer keyboard", "Typewriter", "Writing", "White noise", "Pink noise",
+            "Static", "Noise", "Sound effect", "Field recording", "Inside, small room", "Inside, large room or hall",
+            "Silence"}
 LANGUAGES = {"japanese": "日本語", "english": "英語", "chinese": "中国語", "cantonese": "広東語", "korean": "韓国語",
              "french": "フランス語", "german": "ドイツ語", "spanish": "スペイン語", "italian": "イタリア語",
              "portuguese": "ポルトガル語", "russian": "ロシア語", "thai": "タイ語", "vietnamese": "ベトナム語",
@@ -173,6 +175,18 @@ async def unload(router: LlamaRouter) -> None:
         raise AudioError(f"前のモデルをメモリから外せませんでした: {left}")
 
 
+def _words(reply) -> tuple[str, str]:
+    """(text, language) of the recogniser's answer; ("", "") when it heard no words."""
+    text = _ASR_PREFIX.sub("", reply.content or "").strip()
+    found = _LANGUAGE.search(f"{reply.reasoning} {reply.content}")
+    language = found.group(1).lower() if found else ""
+    if not any(ch.isalnum() for ch in text) or language == "none":
+        return "", ""
+    if ((reply.raw.get("choices") or [{}])[0]).get("finish_reason") == "length":
+        text += "…（長すぎるため、ここで打ち切り）"
+    return text, language
+
+
 async def transcribe(wav: Path, regions: list[tuple[float, float]], client, audio: AudioModels,
                      keep: Callable[[], None] = lambda: None) -> list[dict]:
     """[{"start", "end", "text", "language"}] of the stretches that hold words (the others are left out)."""
@@ -180,22 +194,21 @@ async def transcribe(wav: Path, regions: list[tuple[float, float]], client, audi
     for start, end in regions:
         keep()
         data = base64.b64encode(await asyncio.to_thread(_slice, wav, start, end)).decode("ascii")
-        messages = [{"role": "user", "content": [{"type": "input_audio",
-                                                  "input_audio": {"data": data, "format": "wav"}}]}]
-        if audio.hints:
-            messages.insert(0, {"role": "system", "content": " ".join(audio.hints)})
-        try:
-            reply = await client.chat(messages, max_tokens=min(5000, 200 + int((end - start) * 15)), temperature=0.0)
-        except LLMError as exc:
-            raise AudioError(f"文字起こしに失敗しました（{exc}）") from exc
-        text = _ASR_PREFIX.sub("", reply.content or "").strip()
-        found = _LANGUAGE.search(f"{reply.reasoning} {reply.content}")
-        language = found.group(1).lower() if found else ""
-        if not any(ch.isalnum() for ch in text) or language == "none":
-            continue
-        if ((reply.raw.get("choices") or [{}])[0]).get("finish_reason") == "length":
-            text += "…（長すぎるため、ここで打ち切り）"
-        out.append({"start": round(start, 1), "end": round(end, 1), "text": text, "language": language})
+        heard = [{"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data, "format": "wav"}}]}]
+        tokens = min(5000, 200 + int((end - start) * 15))
+        text = language = ""
+        # With the hints (names it should spell right) a short sentence in noise can come back as "no words": the
+        # stretch is heard once more without them before it counts as empty.
+        for hints in dict.fromkeys((" ".join(audio.hints), "")):
+            messages = [{"role": "system", "content": hints}, *heard] if hints else heard
+            try:
+                reply = await client.chat(messages, max_tokens=tokens, temperature=0.0)
+            except LLMError as exc:
+                raise AudioError(f"文字起こしに失敗しました（{exc}）") from exc
+            text, language = _words(reply)
+            if text:
+                out.append({"start": round(start, 1), "end": round(end, 1), "text": text, "language": language})
+                break
     log.info("audio transcribed: %d of %d stretches hold words, %d chars", len(out), len(regions),
              sum(len(s["text"]) for s in out))
     return out
@@ -208,6 +221,10 @@ def clock(seconds: float) -> str:
     total = int(seconds)
     hours, rest = divmod(total, 3600)
     return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
+def length(seconds: float) -> str:
+    return f"{max(1, round(seconds))} 秒" if seconds < 90 else f"約 {round(seconds / 60)} 分"
 
 
 def display_name(name: str) -> str:
@@ -225,19 +242,24 @@ def _when(spans: list[tuple[float, float]], total: float) -> str:
             joined.append([start, end])
     if sum(end - start for start, end in joined) >= total * 0.8:
         return "全体"
-    parts = [f"{clock(s)}〜{clock(e)}" if e - s > PAD_S + 1 else f"{clock(s)} ごろ" for s, e in joined[:3]]
+    parts = [f"{clock(s)}〜{clock(e)}" if e - s > 11 else f"{clock(s)} ごろ" for s, e in joined[:3]]
     return "・".join(parts) + ("ほか" if len(joined) > 3 else "")
 
 
-def background(heard: dict, segments: list[dict], threshold: float) -> list[dict]:
+def background(heard: dict, segments: list[dict]) -> list[dict]:
     """[{"label", "level", "when"}], the surest first. In a window whose words were transcribed the voice itself is not
-    a background sound, and the classes the tagger mistakes a voice for need a high probability."""
+    a background sound, and the classes the tagger mistakes a voice for are left out."""
     found: dict[str, dict] = {}
     for window in heard["windows"]:
-        worded = window["speech"] >= threshold and any(
-            s["start"] < window["end"] and window["start"] < s["end"] for s in segments)
+        # The windows next to the words count too: the last syllables there are tagged as clicks.
+        worded = any(s["start"] < window["end"] and window["start"] < s["end"] for s in segments)
+        # In a silent stretch the other classes are the tagger's guesses about nothing.
+        silent = any(label == "Silence" and prob >= HIGH for label, prob in window["tags"])
         for label, prob in window["tags"]:
-            if worded and (label in VOICE - {"Singing"} or (label in DOUBTFUL and prob < HIGH)):
+            if label == "Silence" and segments or silent and label != "Silence":
+                continue
+            if worded and (label in (VOICE | DOUBTFUL) - {"Singing"}
+                           or prob < (HIGH if label == "Singing" else MIDDLE)):
                 continue
             entry = found.setdefault(label, {"prob": 0.0, "spans": []})
             entry["prob"] = max(entry["prob"], prob)
@@ -248,9 +270,9 @@ def background(heard: dict, segments: list[dict], threshold: float) -> list[dict
              "when": _when(e["spans"], heard["seconds"])} for label, e in ranked]
 
 
-def describe(name: str, heard: dict, segments: list[dict], threshold: float) -> dict:
+def describe(name: str, heard: dict, segments: list[dict]) -> dict:
     """What the graph keeps of a recording: the parts the UI shows and ``text``, the note the model reads."""
-    sounds = background(heard, segments, threshold)
+    sounds = background(heard, segments)
     languages = list(dict.fromkeys(LANGUAGES.get(s["language"], s["language"]) for s in segments if s["language"]))
     lines = [f"【音声ファイル: {display_name(name)}、{clock(heard['seconds'])}】"]
     if segments:

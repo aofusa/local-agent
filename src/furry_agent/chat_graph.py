@@ -52,10 +52,10 @@ from furry_agent import (audio_input, chat_media, claim_nodes, claim_verify as c
 from furry_agent.bonsai_select import Catalog, Selection, SelectionError, select_model
 from furry_agent.bonsai_worker import Ledger, WorkerError, run_reader
 from furry_agent.chat_common import (CONTROL_RECORD, RESET, ChatState, StageError, _ask, capped, _cleanup, _conf,
-                                     response_time,
-                                     _fail, _final, _held, _history, _is_think, _keep_lock, _last_human, _leaders, _ledgers,
-                                     _host_catalog, _host_router, _host_settings, _llm, _lock, _progress, _prompt, _settings, _text_of, check_router_model,
-                                     controlled, end_or_record, leader_label, log, model_info, with_material)
+                                     _fail, _final, _held, _history, _host_catalog, _host_router, _is_think,
+                                     _keep_lock, _last_human, _leaders, _ledgers, _llm, _lock, _progress, _prompt,
+                                     _settings, _text_of, check_router_model, controlled, end_or_record, leader_label,
+                                     log, model_info, response_time, with_material)
 from furry_agent.chat_models import (LEADER_CTX, PORT_FILTER, PORT_LEADER, PORT_ROUTE, PROXY_LABEL,
                                      _catalog, _ensure_tor, _free_mb, _leader, _leader_client, _run_model, _search_client,
                                      _server)
@@ -65,7 +65,8 @@ from furry_agent.job_lock import JobLockBusy, job_lock
 from furry_agent.llm_client import LLMError
 from furry_agent.media import MediaError
 from furry_agent.media_api import audio_dir, audio_file
-from furry_agent.model_catalog import CatalogError, ModelChoiceError, audio_unavailable, load_catalog
+from furry_agent.model_catalog import (CatalogError, ModelChoiceError, audio_unavailable, inference_unavailable,
+                                       load_catalog)
 from furry_agent.router import (CHAT, CODE, SEARCH, TO_IMAGE_TAB, WRITE, Route, compound_kinds, is_compound,
                                 route as route_rules)
 from furry_agent.search_client import SearchError
@@ -205,12 +206,22 @@ def _audio_folder(config: RunnableConfig) -> Path:
     return Path(_conf(config).get("audio_dir") or audio_dir())
 
 
+async def _offered(config: RunnableConfig) -> list[str] | None:
+    """The models of this host's router; None when it is down (then the files decide)."""
+    try:
+        return await _host_router(config).model_ids()
+    except Exception:
+        return None
+
+
 async def _check_attachments(human, config: RunnableConfig, settings: ChatSettings) -> str:
     """Why the message's attachments cannot be handled ("" = they can, or there are none). Another model is never
     picked instead."""
     if chat_media.image_blocks(human.content):
         if not settings.llm_vision:
-            able = [m.label for m in _host_catalog(config).inference.values() if m.vision]
+            catalog = _host_catalog(config)
+            missing = await asyncio.to_thread(inference_unavailable, catalog, await _offered(config))
+            able = [m.label for m in catalog.inference.values() if m.vision and m.id not in missing]
             return (f"⚠️ {settings.inference_label or settings.llm_model or 'このモデル'} は画像に対応していません。"
                     f"送信ボタンの横で、画像に対応するモデルを選んでください（{' / '.join(able) or 'なし'}）。")
         try:
@@ -225,11 +236,7 @@ async def _check_attachments(human, config: RunnableConfig, settings: ChatSettin
     path = audio_file(recordings[0].get("url"), _audio_folder(config))
     if path is None or not await asyncio.to_thread(path.is_file):
         return "⚠️ 音声ファイルがこの端末にありません。添付し直して送ってください。"
-    try:
-        offered = await _host_router(config).model_ids()
-    except Exception:  # router down: the files decide here, and the listen node reports the router
-        offered = None
-    reason = await asyncio.to_thread(audio_unavailable, _host_catalog(config), offered)
+    reason = await asyncio.to_thread(audio_unavailable, _host_catalog(config), await _offered(config))
     return f"⚠️ 音声を扱えません: {reason}" if reason else ""
 
 
@@ -379,7 +386,7 @@ async def listen(state: ChatState, config: RunnableConfig) -> dict:
         regions = audio_input.speech_regions(heard, audio.speech_threshold)
         if not regions:
             await _drop_work_files(config)
-            note = audio_input.describe(job["name"], heard, [], audio.speech_threshold)
+            note = audio_input.describe(job["name"], heard, [])
             audio_input.remember(job["file"], note)
             return await _heard(state, config, settings, note, token)
     except asyncio.CancelledError:
@@ -390,7 +397,7 @@ async def listen(state: ChatState, config: RunnableConfig) -> dict:
         return _fail(state, exc, "audio")
     seconds = sum(end - start for start, end in regions)
     return {"lock_token": token, "audio_job": {**job, "heard": heard, "regions": [list(r) for r in regions]},
-            "messages": [_progress(state, f"文字起こししています（話し声のある {audio_input.clock(seconds)} 分ぶん）…")]}
+            "messages": [_progress(state, f"文字起こししています（話し声のある {audio_input.length(seconds)}ぶん）…")]}
 
 
 def _after_listen(state: ChatState) -> str:
@@ -410,7 +417,7 @@ async def transcribe(state: ChatState, config: RunnableConfig) -> dict:
             segments = await audio_input.transcribe(_work_file(config, job), [tuple(r) for r in job["regions"]], router, audio)
             await audio_input.unload(router)
         await _drop_work_files(config)
-        note = audio_input.describe(job["name"], job["heard"], segments, audio.speech_threshold)
+        note = audio_input.describe(job["name"], job["heard"], segments)
         audio_input.remember(job["file"], note)
         return await _heard(state, config, settings, note, token)
     except asyncio.CancelledError:
