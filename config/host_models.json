@@ -152,6 +152,14 @@
       "context": 8192,
       "thinking": "off",
       "vision": true
+    },
+    {
+      "id": "presence-gemma4-e2b",
+      "label": "Gemma 4 E2B 公式（ゲーミングノートの llama.cpp・vrc-pilot presence）",
+      "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18081/v1", "model": "gemma-4-e2b"},
+      "context": 8192,
+      "thinking": "off",
+      "vision": false
     }
   ],
   "audio": {
