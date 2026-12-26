@@ -219,3 +219,12 @@ def test_presence_gemma4_e4b_sends_thinking_off_template_kwargs():
     assert llm.kind == "llamacpp"
     assert llm.template_kwargs is True
     assert llm.thinking_off is True
+
+
+def test_presence_gemma4_e4b_notebook_resolves_to_notebook_llamacpp():
+    llm, model_id = presence.make_presence_llm("presence-gemma4-e4b-notebook", 5.0)
+    assert model_id == "presence-gemma4-e4b-notebook"
+    assert llm.kind == "llamacpp"
+    assert llm.base_url == "http://127.0.0.1:18081/v1"
+    assert llm.model == "gemma-4-e4b"
+    assert llm.thinking_off is True

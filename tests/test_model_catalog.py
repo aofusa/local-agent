@@ -32,7 +32,8 @@ def test_shipped_catalog_lists_the_requested_models():
     assert list(catalog.inference) == [
         "muse-glimmer-1.5-30b-uncensored", "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated",
         "bonsai-2.5-27b-abliterated", "gemma-4-e4b-heretic", "mac-bonsai-2.5-27b-abliterated",
-        "mac-bonsai-2.5-27b-openai", "presence-qwen3.5-4b", "presence-gemma4-e4b"]
+        "mac-bonsai-2.5-27b-openai", "presence-gemma4-e4b", "presence-gemma4-e4b-notebook",
+        "presence-gemma4-e2b"]
     assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:5]
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
@@ -226,7 +227,8 @@ def test_the_recogniser_is_a_router_section_that_nobody_can_pick(tmp_path, monke
 def test_vision_models_and_their_image_size():
     sides = {m.id: m.image_side for m in mc.load_catalog().inference.values() if m.vision}
     assert sides == {"muse-glimmer-1.5-30b-uncensored": 512, "qwen4-35b-a3b-abliterated": 768,
-                     "qwen3.8-27b-abliterated": 768, "gemma-4-e4b-heretic": 768, "presence-gemma4-e4b": 768}
+                     "qwen3.8-27b-abliterated": 768, "gemma-4-e4b-heretic": 768, "presence-gemma4-e4b": 768,
+                     "presence-gemma4-e4b-notebook": 768}
 
 
 @pytest.mark.parametrize("change", [
