@@ -32,8 +32,7 @@ def test_shipped_catalog_lists_the_requested_models():
     assert list(catalog.inference) == [
         "muse-glimmer-1.5-30b-uncensored", "qwen4-35b-a3b-abliterated", "qwen3.8-27b-abliterated",
         "bonsai-2.5-27b-abliterated", "gemma-4-e4b-heretic", "mac-bonsai-2.5-27b-abliterated",
-        "mac-bonsai-2.5-27b-openai", "presence-gemma4-e4b", "presence-gemma4-e4b-notebook",
-        "presence-gemma4-e2b"]
+        "mac-bonsai-2.5-27b-openai", "presence-gemma4-e4b", "presence-gemma4-e4b-notebook"]
     assert [m.id for m in catalog.inference.values() if not m.remote] == list(catalog.inference)[:5]
     assert catalog.inference["qwen4-35b-a3b-abliterated"].engine == "llamacpp-upstream"
     assert catalog.inference["muse-glimmer-1.5-30b-uncensored"].engine == "llamacpp-upstream"
