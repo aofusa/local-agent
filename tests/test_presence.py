@@ -211,3 +211,11 @@ def test_a_skill_by_name_is_an_action_and_a_raw_osc_message_is_not(client):
     bad = {"actions": [{"kind": "osc", "osc": {"address": "/avatar/parameters/Ears", "value": 1}}]}
     client.holder["llm"] = FixedLLM(bad, bad)
     assert client.post("/presence/turn", json=BODY).status_code == 422
+
+
+def test_presence_gemma4_e4b_sends_thinking_off_template_kwargs():
+    llm, model_id = presence.make_presence_llm("presence-gemma4-e4b", 5.0)
+    assert model_id == "presence-gemma4-e4b"
+    assert llm.kind == "llamacpp"
+    assert llm.template_kwargs is True
+    assert llm.thinking_off is True
