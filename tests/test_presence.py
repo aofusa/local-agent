@@ -228,3 +228,19 @@ def test_presence_gemma4_e4b_notebook_resolves_to_notebook_llamacpp():
     assert llm.base_url == "http://127.0.0.1:18081/v1"
     assert llm.model == "gemma-4-e4b"
     assert llm.thinking_off is True
+
+
+def test_ask_holds_the_model_to_the_schema_it_is_given():
+    seen = []
+
+    class Holds:
+        async def chat(self, messages, **kw):
+            seen.append(kw.get("json_schema"))
+            return ChatReply(content='{"a": null}')
+    shape = {"type": "object", "properties": {"a": {"type": ["string", "null"]}}, "required": ["a"]}
+    body = {"system": "s", "user": "u"}
+    assert asyncio.run(presence.run_ask({**body, "json_schema": shape}, Holds(), 5.0))["json"] == {"a": None}
+    asyncio.run(presence.run_ask(body, Holds(), 5.0))
+    assert seen == [shape, None]
+    with pytest.raises(ValueError):
+        asyncio.run(presence.run_ask({**body, "json_schema": "x"}, Holds(), 5.0))

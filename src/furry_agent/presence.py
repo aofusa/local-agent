@@ -304,10 +304,14 @@ ASK_MAX_TIMEOUT_S = env_float("PRESENCE_ASK_MAX_TIMEOUT_S", 60.0, 1.0)
 
 
 async def run_ask(body: dict, llm, timeout_s: float) -> dict:
-    """One JSON object for ``system`` + ``user`` (one rewrite when the reply is not JSON). No tools."""
+    """One JSON object for ``system`` + ``user`` (one rewrite when the reply is not JSON). No tools.
+    ``json_schema`` (optional): the shape the model is held to while it writes."""
     system, user = body.get("system"), body.get("user")
     if not isinstance(system, str) or not isinstance(user, str) or not system or not user:
         raise ValueError("system and user must be non-empty strings")
+    schema = body.get("json_schema")
+    if schema is not None and not isinstance(schema, dict):
+        raise ValueError("json_schema must be an object")
     max_tokens = int(body.get("max_tokens") or 400)
     deadline = time.monotonic() + timeout_s
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -317,7 +321,7 @@ async def run_ask(body: dict, llm, timeout_s: float) -> dict:
         if left <= 0.05:
             raise asyncio.TimeoutError
         return await asyncio.wait_for(llm.chat(msgs, max_tokens=max_tokens, temperature=0.2, json_mode=True,
-                                               timeout_s=left, thinking=False), left)
+                                               json_schema=schema, timeout_s=left, thinking=False), left)
 
     reply = await ask(messages)
     if reply.tool_calls:
