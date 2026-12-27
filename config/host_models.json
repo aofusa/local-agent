@@ -148,7 +148,7 @@
     {
       "id": "presence-gemma4-e4b-notebook",
       "label": "Gemma 4 E4B 無検閲（ゲーミングノートの llama.cpp・vrc-pilot presence / Vision 予備）",
-      "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18081/v1", "model": "gemma-4-e4b"},
+      "endpoint": {"kind": "llamacpp", "url": "http://127.0.0.1:18181/v1", "model": "gemma-4-e4b"},
       "context": 8192,
       "thinking": "off",
       "vision": true
